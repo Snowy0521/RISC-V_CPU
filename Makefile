@@ -28,7 +28,7 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate sim wave view-asm clean help
 
 all: test sim
 
@@ -72,6 +72,11 @@ test-memory: $(IMG)
 test-cpu: $(IMG)
 	$(call run_tb,tb_cpu,$(RTL))
 
+# Mutation testing: each mutant in dv/mutation/mutants.py must be killed by its intended
+# check (or survive, if listed as an expected survivor). MUTANTS="m1_no_writethrough ..." runs a subset.
+mutate:
+	python3 dv/mutation/run_mutants.py $(MUTANTS)
+
 # ------------------------------------------------------- Firmware on Verilator
 $(SIM): $(RTL) $(VERILATOR_TOP)
 	verilator -Wall --cc --exe --trace --trace-structs -O2 --top-module cpu \
@@ -94,6 +99,7 @@ help:
 	@echo "make test           all directed testbenches (Icarus)"
 	@echo "make test-cpu       full-core testbench; PLUSARGS=\"+events +trace +vcd\" for hazard log / trace / waveform"
 	@echo "make test-alu | test-regfile | test-memory"
+	@echo "make mutate         mutation testing: check that the tests catch each bug in dv/mutation/mutants.py"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE)"
 	@echo "make wave           open $(WAVE) in GTKWave"
 	@echo "make view-asm       show the firmware disassembly"

@@ -3,6 +3,7 @@ build/
 
 # Stray outputs from running tools by hand outside build/
 a.out
+__pycache__/
 *.vcd
 *.log
 

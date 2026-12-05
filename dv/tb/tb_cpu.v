@@ -180,6 +180,9 @@ module tb_cpu;
             if (uut.stall) stall_cycles++;
             if (uut.flush) flush_cycles++;
             if (uut.mem_wb_valid) begin
+                // RV32I without C: every retired PC is 4-byte aligned
+                if (uut.mem_wb_pc_plus4[1:0] != 2'b00)
+                    $fatal(1, "misaligned retired PC: 0x%h", uut.mem_wb_pc_plus4 - 4);
                 if (uut.mem_wb_pc_plus4 == halt_pc + 4) halted = 1;
                 else begin
                     retired++;
@@ -259,7 +262,7 @@ module tb_cpu;
         emit(NOP());
         jalr_pc = (n_inst + 1) * 4;
         emit(ADDI(29, 0, jalr_pc + 8)); // x29 = JALR target
-        emit(JALR(26, 29, 0));        // x26 = jalr_pc + 4, jump to x29
+        emit(JALR(26, 29, 1));        // x26 = jalr_pc + 4, jump to (x29 + 1) & ~1 = x29 (odd sum tests the LSB clear)
         emit(ADDI(27, 0, -1));        // skipped
         emit(ADDI(28, 0, 9));         // jump target: x28 = 9
 

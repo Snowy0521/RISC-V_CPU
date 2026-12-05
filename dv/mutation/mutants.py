@@ -1,0 +1,194 @@
+"""Mutant list for run_mutants.py.
+
+Each mutant changes the RTL in one place. A mutant is "killed" when `make test` fails on it.
+
+Fields:
+  id      short name, used as the work directory name
+  desc    what the mutant breaks
+  edits   list of (file, find, replace); `find` must occur exactly once in `file`
+  expect  "killed" or "survives"
+  killer  for killed mutants: text that must appear in the test output, so that the mutant
+          is caught by the check written for it, not by accident
+  note    for surviving mutants: why it is allowed to survive
+
+When a known gap is closed by a new test, change its expect to "killed" and add a killer.
+"""
+
+CPU = "rtl/cpu.v"
+
+# Forwarding unit conditions, used by the x0 and priority mutants
+EXMEM_HIT_RS1 = "(ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr))"
+MEMWB_HIT_RS1 = "(mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs1_addr))"
+EXMEM_HIT_RS2 = EXMEM_HIT_RS1.replace("rs1", "rs2")
+MEMWB_HIT_RS2 = MEMWB_HIT_RS1.replace("rs1", "rs2")
+
+MUTANTS = [
+    dict(
+        id="m1_no_writethrough",
+        desc="register file: remove same-cycle write-through",
+        edits=[("rtl/register_file.v",
+                "(we && waddr == raddr1 && waddr != 0) ? wdata :", "")],
+        expect="killed", killer="Write-through failed",
+    ),
+    dict(
+        id="m2_jump_over_branch",
+        desc="PC select: EX-stage jump wins over MEM-stage branch",
+        edits=[(CPU,
+                "if (branch_condition_met) begin\n"
+                "            pc_next = ex_mem_pc_branch;\n"
+                "        end else if (jump_taken_ex) begin\n"
+                "            pc_next = jump_target_ex;\n",
+                "if (jump_taken_ex) begin\n"
+                "            pc_next = jump_target_ex;\n"
+                "        end else if (branch_condition_met) begin\n"
+                "            pc_next = ex_mem_pc_branch;\n")],
+        expect="killed", killer="[FAIL] x31 branch target over jalr",
+    ),
+    dict(
+        id="m3_jalr_no_fwd",
+        desc="JALR target uses rs1 without forwarding",
+        edits=[(CPU,
+                "jump_target_ex = (alu_a + id_ex_imm) & ~32'b1;",
+                "jump_target_ex = (id_ex_rs1_data + id_ex_imm) & ~32'b1;")],
+        expect="killed", killer="[FAIL] x28 jalr target",
+    ),
+    dict(
+        id="m4_x0_exmem_rs2",
+        desc="x0 forwarded from EX/MEM to rs2",
+        edits=[(CPU,
+                "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs2_addr)) begin",
+                "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr == id_ex_rs2_addr)) begin")],
+        expect="killed", killer="[FAIL] mem[0x20] x0 never forwarded (EX/MEM)",
+    ),
+    dict(
+        id="m5_alu_or",
+        desc="ALU: OR computes AND",
+        edits=[("rtl/alu.v", "result = a | b;", "result = a & b;")],
+        expect="killed", killer="ALU tests failed",
+    ),
+    dict(
+        id="m6_mem_read",
+        desc="memory: read data inverted",
+        edits=[("rtl/memory.v", "? mem[addr[12:2]] :", "? ~mem[addr[12:2]] :")],
+        expect="killed", killer="Test Failed: Expected 0xDEAD_BEEF",
+    ),
+    dict(
+        id="m7_x0_memwb_rs2",
+        desc="x0 forwarded from MEM/WB to rs2",
+        edits=[(CPU,
+                "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs2_addr)",
+                "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr == id_ex_rs2_addr)")],
+        expect="killed", killer="[FAIL] mem[0x2c] x0 never forwarded (MEM/WB)",
+    ),
+    dict(
+        id="m8_x0_exmem_rs1",
+        desc="x0 forwarded from EX/MEM to rs1",
+        edits=[(CPU,
+                "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr)) begin",
+                "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr == id_ex_rs1_addr)) begin")],
+        expect="killed", killer="[FAIL] mem[0x20] x0 never forwarded (EX/MEM)",
+    ),
+    dict(
+        id="m9_x0_memwb_rs1",
+        desc="x0 forwarded from MEM/WB to rs1",
+        edits=[(CPU,
+                "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs1_addr)",
+                "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr == id_ex_rs1_addr)")],
+        expect="killed", killer="[FAIL] mem[0x2c] x0 never forwarded (MEM/WB)",
+    ),
+    dict(
+        id="m10_wt_x0_term",
+        desc="register file: drop `waddr != 0` from the write-through condition",
+        edits=[("rtl/register_file.v",
+                "(we && waddr == raddr1 && waddr != 0) ? wdata :",
+                "(we && waddr == raddr1) ? wdata :")],
+        expect="survives",
+        note="equivalent mutant: the read of x0 is masked by `raddr1 == 0` before the write-through term",
+    ),
+    dict(
+        id="m11_jalr_lsb",
+        desc="JALR target keeps bit 0",
+        edits=[(CPU,
+                "jump_target_ex = (alu_a + id_ex_imm) & ~32'b1;",
+                "jump_target_ex = (alu_a + id_ex_imm);")],
+        expect="killed", killer="misaligned retired PC",
+    ),
+    dict(
+        id="m12_jal_backward",
+        desc="JAL target is pc - imm",
+        edits=[(CPU,
+                "jump_target_ex = id_ex_pc + id_ex_imm;",
+                "jump_target_ex = id_ex_pc - id_ex_imm;")],
+        expect="killed", killer="PC went backwards",
+    ),
+    dict(
+        id="m13_jal_to_zero",
+        desc="JAL target is 0 (program reruns from the start)",
+        edits=[(CPU,
+                "jump_target_ex = id_ex_pc + id_ex_imm;",
+                "jump_target_ex = 32'b0;")],
+        expect="killed", killer="PC went backwards",
+    ),
+    dict(
+        id="m14_no_load_use_stall",
+        desc="hazard unit: never stall on load-use",
+        edits=[(CPU,
+                "assign stall = id_ex_valid && id_ex_mem_read_enable &&",
+                "assign stall = 1'b0 && id_ex_valid && id_ex_mem_read_enable &&")],
+        expect="killed", killer="[FAIL] x10 load-use stall",
+    ),
+    dict(
+        id="m15_fwd_priority_rs1",
+        desc="forwarding: MEM/WB wins over EX/MEM for rs1",
+        edits=[
+            (CPU,
+             "if " + EXMEM_HIT_RS1 + " begin",
+             "if (" + EXMEM_HIT_RS1 + " && !" + MEMWB_HIT_RS1 + ") begin"),
+            (CPU,
+             " && \n        !" + EXMEM_HIT_RS1 + ") begin \n            forward_a = 2'b01;",
+             ") begin \n            forward_a = 2'b01;"),
+        ],
+        expect="survives",
+        note="known gap: no test has two older writers of the same rd in flight (plan W1)",
+    ),
+    dict(
+        id="m16_fwd_priority_rs2",
+        desc="forwarding: MEM/WB wins over EX/MEM for rs2",
+        edits=[
+            (CPU,
+             "if " + EXMEM_HIT_RS2 + " begin",
+             "if (" + EXMEM_HIT_RS2 + " && !" + MEMWB_HIT_RS2 + ") begin"),
+            (CPU,
+             " && \n        !" + EXMEM_HIT_RS2 + ") begin \n            forward_b = 2'b01;",
+             ") begin \n            forward_b = 2'b01;"),
+        ],
+        expect="survives",
+        note="known gap: no test has two older writers of the same rd in flight (plan W1)",
+    ),
+    dict(
+        id="m17_no_branch_bubble",
+        desc="taken branch does not turn the instruction in EX into a bubble (README Bugs Found #1)",
+        edits=[(CPU,
+                "end else if (branch_condition_met) begin\n"
+                "            // Taken branch in MEM",
+                "end else if (1'b0) begin\n"
+                "            // Taken branch in MEM")],
+        expect="killed", killer="[FAIL] x14 skipped by branch",
+    ),
+    dict(
+        id="m18_no_store_data_fwd",
+        desc="store data is not forwarded (README Bugs Found #2)",
+        edits=[(CPU,
+                "ex_mem_rs2_data <= alu_b_fwd;",
+                "ex_mem_rs2_data <= id_ex_rs2_data;")],
+        expect="killed", killer="[FAIL] mem[0x10] store data forward",
+    ),
+    dict(
+        id="m19_no_jump_flush",
+        desc="JAL/JALR do not flush IF/ID and ID/EX",
+        edits=[(CPU,
+                "assign flush = jump_taken_ex || branch_condition_met;",
+                "assign flush = branch_condition_met;")],
+        expect="killed", killer="PC went backwards",
+    ),
+]

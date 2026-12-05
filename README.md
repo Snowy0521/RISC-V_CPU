@@ -19,6 +19,7 @@ A from-scratch 5-stage pipelined RISC-V core in Verilog (integer subset of RV32I
 | [`rtl/`](rtl/) | Design: `cpu.v` (pipeline), `alu.v`, `register_file.v`, `memory.v` |
 | [`dv/tb/`](dv/tb/) | Directed self-checking testbenches (Icarus Verilog) |
 | [`dv/verilator/`](dv/verilator/) | C++ harness that runs firmware on the Verilator model |
+| [`dv/mutation/`](dv/mutation/) | Mutation testing: mutant list and runner |
 | [`sw/`](sw/) | Firmware: startup code, `main.c`, linker script |
 | [`docs/`](docs/) | Schematics, diagrams, reference notes |
 
@@ -43,6 +44,7 @@ A from-scratch 5-stage pipelined RISC-V core in Verilog (integer subset of RV32I
 ```bash
 make test                               # all directed testbenches
 make test-cpu PLUSARGS="+events"        # full core, with a forward / stall / flush log
+make mutate                             # mutation testing: do the tests catch injected RTL bugs?
 make sim                                # run sw/ firmware on the Verilator model -> build/sim.vcd
 make wave                               # open the waveform in GTKWave
 ```
@@ -63,12 +65,14 @@ Correctness is verified with **directed, self-checking Verilog testbenches** (`d
 
 - The implemented ALU/ALU-immediate operations (`ADD`/`SUB`/`AND`/`OR`, immediate forms), including 12-bit immediate sign extension at 2047 / -2048
 - Loads and stores
-- Branch taken/not-taken, `JAL` and `JALR`, including checks that the instructions after a taken branch/jump are not executed
+- Branch taken/not-taken, `JAL` and `JALR` (including clearing bit 0 of the `JALR` target), with checks that the instructions after a taken branch/jump are not executed and that every retired PC is 4-byte aligned
 - Pipeline hazards: EX/MEM forwarding (including `JALR`'s `rs1`), MEM/WB forwarding, load-use stalling, store-data forwarding, branch/jump flush, a taken branch overriding a wrong-path `JALR`
 - `x0`: writes are discarded and never forwarded
 - Register file write-through (module testbench)
 
 Every testbench exits with a non-zero status on any failed check, so `make test` can serve as a pass/fail gate.
+
+The tests themselves are checked by **mutation testing** (`make mutate`). Each mutant in [`dv/mutation/mutants.py`](dv/mutation/mutants.py) injects one RTL bug (for example: drop register file write-through, let a wrong-path jump override a branch, forward `x0`, never stall on load-use). The runner checks that `make test` fails **and** that the failure comes from the check written for that bug, so a bug caught only by accident is reported. Mutants the current tests cannot catch are listed with the reason (equivalent mutant, or a known gap with the plan to close it), and `make mutate` fails if any mutant stops matching its expectation.
 
 This gives functional confidence but is not yet a scalable or industrial-grade verification methodology (no constrained-random stimulus, no independent reference model, no functional coverage).
 
