@@ -3,7 +3,7 @@
 #include <iostream>
 #include <verilated.h>
 #include <verilated_vcd_c.h>
-#include "Vcpu_pipelined.h"
+#include "Vcpu.h"
 
 #define MAX_SIM_TIME 1000
 
@@ -11,12 +11,12 @@ int sim_time = 0;
 
 int main(int argc, char** argv, char** env){
     Verilated::commandArgs(argc, argv);
-    Vcpu_pipelined* top = new Vcpu_pipelined;
+    Vcpu* top = new Vcpu;
 
     Verilated::traceEverOn(true);
     VerilatedVcdC* tfp = new VerilatedVcdC;
     top->trace(tfp, 99);
-    tfp->open("sim_pipelined.vcd");
+    tfp->open("sim.vcd");
 
     while (sim_time < MAX_SIM_TIME && !Verilated::gotFinish()) {
         bool clk = (sim_time % 10) < 5; // 10 time units clock period

@@ -7,6 +7,7 @@ module tb_memory;
     reg [31:0] addr;
     reg [31:0] wdata;
     wire [31:0] rdata;
+    integer errors = 0; // Failed checks; a non-zero count fails the run
 
 
     // Instantiate the memory module 
@@ -67,6 +68,7 @@ module tb_memory;
 
         if (rdata !== 32'hDEAD_BEEF) begin
             $display("Test Failed: Expected 0xDEAD_BEEF, got 0x%h", rdata);
+            errors = errors + 1;
         end else begin
             $display("Test Passed: Memory read matches expected value");
         end
@@ -78,6 +80,7 @@ module tb_memory;
         $display("Memory test finished successfully");
         $display("Exiting testbench...");
         $display("-------------------------------");
+        if (errors != 0) $fatal(1, "Memory tests failed: %0d check(s) failed", errors);
         $finish;
 
     end 

@@ -1,78 +1,74 @@
-# RISC-V 5-Stage Pipelined CPU
+# RISC-V 5-Stage Pipelined Core
 
-A from-scratch RISC-V CPU implementation in Verilog (integer subset of RV32I, see [Known Limitations](#known-limitations)), featuring both a single-cycle baseline and a 5-stage pipelined core with hazard handling. Simulated with Verilator, Icarus Verilog and Questa, and able to run C/assembly firmware compiled with the RISC-V GNU toolchain.
+A from-scratch 5-stage pipelined RISC-V core in Verilog (integer subset of RV32I, see [Known Limitations](#known-limitations)) and its verification environment. The core runs C/assembly firmware compiled with the RISC-V GNU toolchain; it is simulated with Verilator and Icarus Verilog, and the testbenches also pass in Questa.
 
 ## Overview
 
-This project implements the classic 5-stage RISC-V pipeline (IF → ID → EX → MEM → WB) alongside a single-cycle reference implementation, to compare correctness and performance (CPI) between the two microarchitectures.
+- **Microarchitecture**: classic 5-stage pipeline (IF → ID → EX → MEM → WB)
+  - EX/MEM and MEM/WB data forwarding, including store data
+  - Load-use hazard detection with a one-cycle stall
+  - Jumps (`JAL`/`JALR`) resolved in EX, branches resolved in MEM, wrong-path instructions flushed
+  - Register file with same-cycle write-through (WB → ID)
+- **Verification**: self-checking directed testbenches (module level and full core) with hazard event logging and CPI counters
+- **Firmware flow**: C/assembly → ELF → `$readmemh` memory image → Verilator model → VCD
 
-- **ISA**: subset of the RV32I base integer instruction set (see [Known Limitations](#known-limitations))
-- **HDL**: Verilog-2001 / SystemVerilog constructs (`.v`)
-- **Simulation**: [Verilator](https://www.veripool.org/verilator/) (waveform-generating C++ testbench) and [Icarus Verilog](http://iverilog.icarus.com/) (fast self-checking unit tests); all testbenches also compile and pass in Questa
-- **Toolchain**: `riscv32-unknown-elf-gcc` / `riscv64-unknown-elf-gcc` for compiling firmware
+## Repository Layout
 
-## Features
-
-- Single-cycle RV32I CPU (`src/cpu.v`)
--  5-stage pipelined RV32I CPU (`src/cpu_pipelined.v`)
-  -  EX/MEM and MEM/WB data forwarding (RAW hazard resolution)
-  -  Load-use hazard detection with pipeline stalling
-  -  Control-hazard flushing for branches (`BEQ`/`BNE`/...) and jumps (`JAL`/`JALR`)
--  Modular datapath: ALU, register file, instruction/data memory
--  Verilator-based C++ simulation harness with VCD waveform dumps
--  Firmware build flow: C/assembly → ELF → memory image (`$readmemh` format)
--  Self-checking directed Verilog testbenches (module-level and full-CPU)
-
+| Path | Contents |
+|---|---|
+| [`rtl/`](rtl/) | Design: `cpu.v` (pipeline), `alu.v`, `register_file.v`, `memory.v` |
+| [`dv/tb/`](dv/tb/) | Directed self-checking testbenches (Icarus Verilog) |
+| [`dv/verilator/`](dv/verilator/) | C++ harness that runs firmware on the Verilator model |
+| [`sw/`](sw/) | Firmware: startup code, `main.c`, linker script |
+| [`docs/`](docs/) | Schematics, diagrams, reference notes |
 
 ## Documentation
 
-- [`docs/schematics/`](docs/schematics/): block-level schematic of every module in `src/`
+- [`docs/schematics/`](docs/schematics/): block-level schematic of every module in `rtl/`
+- [`docs/images/`](docs/images/): simulation flow, store data forwarding
 - [`docs/reference/`](docs/reference/): Patterson & Hennessy, *Computer Organization and Design* (RISC-V Edition), which the design follows
 
-![5-stage pipelined CPU](docs/schematics/cpu_pipelined.svg)
+![5-stage pipelined core](docs/schematics/cpu.svg)
 
 ## Getting Started
 
 ### Prerequisites
 
-- `verilator`, `iverilog`
+- `iverilog`, `verilator`
 - `riscv32-unknown-elf-gcc` (preferred) or `riscv64-unknown-elf-gcc`
 - `gtkwave` (optional, for waveform viewing)
 
-### Build & Simulate
+### Run
 
 ```bash
-make all              # Build firmware + run both single-cycle and pipelined simulations
-make single-cycle      # Single-cycle CPU only
-make pipelined         # Pipelined CPU only
-make wave-both         # Open both waveforms in GTKWave
+make test                               # all directed testbenches
+make test-cpu PLUSARGS="+events"        # full core, with a forward / stall / flush log
+make sim                                # run sw/ firmware on the Verilator model -> build/sim.vcd
+make wave                               # open the waveform in GTKWave
 ```
 
-### Run Unit Tests (Icarus Verilog)
-
-```bash
-make test-modules      # ALU, register file, memory, single-cycle CPU, pipelined CPU
-make test-cpu-pipelined
-```
-
-See `make help` for the full list of targets.
+All outputs go to `build/`. See `make help` for the full list of targets.
 
 ### Run in Questa
 
 ```bash
 vlib work
-vlog -sv src/alu.v src/memory_pipelined.v src/register_file_pipelined.v src/cpu_pipelined.v tb/tb_cpu_pipelined.v
-vsim -c tb_cpu_pipelined -do "run -all; quit -f"
+vlog -sv rtl/alu.v rtl/memory.v rtl/register_file.v rtl/cpu.v dv/tb/tb_cpu.v
+vsim -c tb_cpu -do "run -all; quit -f"
 ```
 
 ## Verification (Current State)
 
-Correctness is currently verified with **directed, self-checking Verilog testbenches** (`tb/`): each testbench pre-loads an instruction sequence, runs it to completion, and checks register/memory state against expected values, reporting a pass/fail summary. Coverage includes:
+Correctness is verified with **directed, self-checking Verilog testbenches** (`dv/tb/`). The full-core testbench builds its program with instruction encoder functions, runs it until a halt jump retires, and checks register and memory state against expected values. Coverage includes:
 
-- The implemented ALU/ALU-immediate operations (`ADD`/`SUB`/`AND`/`OR`, immediate forms)
-- Load/store operations, including memory boundary cases
-- Branch taken/not-taken and jump (`JAL`/`JALR`) control flow, including checks that the instructions after a taken branch/jump are not executed
-- Pipeline-specific hazard scenarios: EX/MEM forwarding, MEM/WB forwarding, load-use stalling, store-data forwarding, branch/jump flush
+- The implemented ALU/ALU-immediate operations (`ADD`/`SUB`/`AND`/`OR`, immediate forms), including 12-bit immediate sign extension at 2047 / -2048
+- Loads and stores
+- Branch taken/not-taken, `JAL` and `JALR`, including checks that the instructions after a taken branch/jump are not executed
+- Pipeline hazards: EX/MEM forwarding (including `JALR`'s `rs1`), MEM/WB forwarding, load-use stalling, store-data forwarding, branch/jump flush, a taken branch overriding a wrong-path `JALR`
+- `x0`: writes are discarded and never forwarded
+- Register file write-through (module testbench)
+
+Every testbench exits with a non-zero status on any failed check, so `make test` can serve as a pass/fail gate.
 
 This gives functional confidence but is not yet a scalable or industrial-grade verification methodology (no constrained-random stimulus, no independent reference model, no functional coverage).
 
@@ -83,7 +79,7 @@ A later review of the pipelined core with a verification mindset found two bugs 
 - **Taken branch did not squash the instruction behind it.** Branches resolve in MEM, but the flush only cleared IF/ID and ID/EX, so the instruction in EX still retired (including stores). A wrong-path `JAL`/`JALR` in EX could also override the older branch's PC redirect. Fixed by turning EX/MEM into a bubble on a taken branch and giving the MEM-stage branch priority in PC selection. The original test had the skipped instruction (`x14`) in its program but never checked it.
 - **Store data was not forwarded.** `sw` wrote the un-forwarded `rs2`, so a store right after the instruction producing its data stored a stale value. The original store test placed the producer far away from the store.
 
-Both are now covered in `tb/tb_cpu_pipelined.v` (Test Case 7 `x14`, Test Case 11).
+Both are now covered in `dv/tb/tb_cpu.v` (Test 7 `x14`, Test 11).
 
 ### Known Limitations
 
@@ -96,9 +92,9 @@ The design implements an integer subset of RV32I:
 ## Roadmap
 
 - **UVM verification environment**: reusable UVM agents (clock/reset, instruction loading, retirement monitor), constrained-random instruction generation, and a reference-model scoreboard for self-checking (replacing hand-computed expected values)
--  **Functional coverage**: opcode/funct3/funct7 space, hazard types, branch outcomes, immediate boundary values
--  **Formal verification**: SVA-based assertions for pipeline invariants (stall/flush mutual exclusivity, forwarding-mux legality, PC control-flow correctness)
--  Automated regression flow with pass/fail aggregation across directed + random test suites
+- **Functional coverage**: opcode/funct3/funct7 space, hazard types, branch outcomes, immediate boundary values
+- **Formal verification**: SVA-based assertions for pipeline invariants (stall/flush mutual exclusivity, forwarding-mux legality, PC control-flow correctness)
+- Automated regression flow with pass/fail aggregation across directed + random test suites
 
 ## License
 

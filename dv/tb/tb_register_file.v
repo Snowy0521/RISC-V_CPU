@@ -8,6 +8,7 @@ module tb_register_file;
     reg [4:0] raddr1, raddr2, waddr;
     reg [31:0] wdata;
     wire [31:0] rdata1, rdata2;
+    integer errors = 0; // Failed checks; a non-zero count fails the run
 
     // Instantiate the register file
     register_file uut (
@@ -60,6 +61,7 @@ module tb_register_file;
             $display("Read successful: rdata1 = 0x%h", rdata1);
         end else begin
             $display("Read failed: expected 0x12345678, got 0x%h", rdata1);
+            errors = errors + 1;
         end 
 
         // Write and read from different registers 
@@ -77,6 +79,7 @@ module tb_register_file;
             $display("Simultaneous read successful: rdata1 = 0x%h, rdata2 = 0x%h", rdata1, rdata2);
         end else begin
             $display("Simultaneous read failed: expected rdata1 = 0x12345678, rdata2 = 0xdeadbeef, got rdata1 = 0x%h, rdata2 = 0x%h", rdata1, rdata2);
+            errors = errors + 1;
         end
 
         // Test writing to register 0 (should not change)
@@ -95,9 +98,42 @@ module tb_register_file;
             $display("Read from x0 successful: rdata1 = 0x%h", rdata1);
         end else begin
             $display("Read from x0 failed: expected 0x0, got 0x%h", rdata1);
+            errors = errors + 1;
         end
+        // Test5: write-through, a read of the register being written returns wdata before the clock edge
+        $display("Test5: Same-cycle write and read of x5 (write-through)");
+        @(negedge clk);
+        we = 1;
+        waddr = 5'b00101; // x5
+        wdata = 32'ha5a5a5a5;
+        raddr1 = 5'b00101;
+        #1; // still before the next posedge, x5 not written yet
+        if (rdata1 == 32'ha5a5a5a5) begin
+            $display("Write-through successful: rdata1 = 0x%h", rdata1);
+        end else begin
+            $display("Write-through failed: expected 0xa5a5a5a5, got 0x%h", rdata1);
+            errors = errors + 1;
+        end
+
+        // Test6: x0 reads as 0 even while a write to x0 is in flight
+        $display("Test6: Same-cycle write and read of x0");
+        @(negedge clk);
+        waddr = 5'b00000; // x0
+        wdata = 32'hffffffff;
+        raddr1 = 5'b00000;
+        #1;
+        if (rdata1 == 32'b0) begin
+            $display("x0 read masked during write: rdata1 = 0x%h", rdata1);
+        end else begin
+            $display("x0 read mask failed: expected 0x0, got 0x%h", rdata1);
+            errors = errors + 1;
+        end
+        @(negedge clk);
+        we = 0;
+
       	$display("--------------------------------------------------");
     	$display("Testbench finished.");
+    	if (errors != 0) $fatal(1, "Register file tests failed: %0d check(s) failed", errors);
     	$finish;
     end 
 	

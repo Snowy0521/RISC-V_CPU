@@ -1,4 +1,4 @@
-"""Generate block-level schematics (SVG) for every module in src/.
+"""Generate block-level schematics (SVG) for every module in rtl/.
 
 Usage: python3 docs/schematics/gen_schematics.py
 Writes <module>.svg next to this script. Drawn by hand from the RTL, so
@@ -107,7 +107,7 @@ class Svg:
 
 # ------------------------------------------------------------------ alu.v
 def alu():
-    s = Svg(620, 490, "alu (src/alu.v)",
+    s = Svg(620, 490, "alu (rtl/alu.v)",
             "32-bit ALU: six operations, result selected by alu_control; zero = (result == 0)")
     ops = [("0000", "AND", "a & b"), ("0001", "OR", "a | b"), ("0010", "ADD", "a + b"),
            ("0110", "SUB", "a - b"), ("0111", "SLT", "(a < b) ? 1 : 0, unsigned"),
@@ -137,12 +137,11 @@ def alu():
     s.save("alu")
 
 
-# ------------------------------------------------------- register_file*.v
-def register_file(pipelined):
-    name = "register_file_pipelined" if pipelined else "register_file"
-    sub = ("32 x 32-bit register file, 2 combinational read ports, 1 synchronous write port"
-           + (", same-cycle write-through" if pipelined else ""))
-    s = Svg(800, 420, f"{name} (src/{name}.v)", sub)
+# ------------------------------------------------------- register_file.v
+def register_file():
+    s = Svg(800, 420, "register_file (rtl/register_file.v)",
+            "32 x 32-bit register file, 2 combinational read ports, 1 synchronous write port, "
+            "same-cycle write-through")
     s.box(300, 70, 150, 250, ["registers[0:31]", "32 x 32-bit", "", "initial: all 0,", "x2 (sp) = 0x8000"],
           kind="seq")
     s.wire([(20, 100), (300, 100)], "raddr1[4:0]")
@@ -159,28 +158,22 @@ def register_file(pipelined):
 
     for port, base, out_y in ((1, 85, 145), (2, 215, 275)):
         top, bot = base + 20, base + 60
-        if pipelined:
-            bx, by = s.mux(520, base, 26, 80, [(top, "1"), (bot, "0")], sel=f"wr_hit{port}", sel_below=True)
-            s.stub(520, top, "wdata")
-            s.wire([(450, bot), (520, bot)])
-            s.wire([(bx, by), (585, by), (585, bot), (640, bot)])
-        else:
-            s.wire([(450, bot), (640, bot)], f"registers[raddr{port}]", at=(460, bot - 4))
+        bx, by = s.mux(520, base, 26, 80, [(top, "1"), (bot, "0")], sel=f"wr_hit{port}", sel_below=True)
+        s.stub(520, top, "wdata")
+        s.wire([(450, bot), (520, bot)])
+        s.wire([(bx, by), (585, by), (585, bot), (640, bot)])
         zx, zy = s.mux(640, base, 26, 80, [(top, "1"), (bot, "0")], sel=f"raddr{port} == 0")
         s.stub(640, top, "32'b0")
         s.wire([(zx, zy), (780, zy)], f"rdata{port}[31:0]", at=(700, zy - 5))
-    if pipelined:
-        s.text(20, 405, "Write-through: wr_hitN = we && waddr == raddrN && waddr != 0; a read of the register being "
-               "written returns wdata (covers WB -> ID).", size=10, anchor="start", color="#555", italic=True)
-    s.save(name)
+    s.text(20, 405, "Write-through: wr_hitN = we && waddr == raddrN && waddr != 0; a read of the register being "
+           "written returns wdata (covers WB -> ID).", size=10, anchor="start", color="#555", italic=True)
+    s.save("register_file")
 
 
-# ----------------------------------------------------------- memory*.v
-def memory(pipelined):
-    name = "memory_pipelined" if pipelined else "memory"
-    sub = ("Word-addressed 8 KB memory, combinational read, synchronous write"
-           + (", read returns wdata during a write" if pipelined else ""))
-    s = Svg(800, 390, f"{name} (src/{name}.v)", sub)
+# ----------------------------------------------------------- memory.v
+def memory():
+    s = Svg(800, 390, "memory (rtl/memory.v)",
+            "Word-addressed 8 KB memory, combinational read, synchronous write")
     s.box(280, 70, 180, 220, ["mem[0:2047]", "2048 x 32-bit (8 KB)", "index = addr[12:2]", "",
                               "initial: zero, then", "$readmemh(bin/firmware.img)"], kind="seq", size=10)
     s.wire([(20, 110), (280, 110)], "addr[31:0]")
@@ -189,115 +182,18 @@ def memory(pipelined):
     s.wire([(20, 330), (370, 330), (370, 292)], "clk (write on posedge)")
     s.clock(370, 290)
     top, bot = 125, 165
-    if pipelined:
-        bx, by = s.mux(530, 105, 26, 80, [(top, "1"), (bot, "0")], sel="mem_write", sel_below=True)
-        s.stub(530, top, "wdata")
-        s.wire([(460, bot), (530, bot)])
-        s.wire([(bx, by), (590, by), (590, top), (640, top)])
-    else:
-        s.wire([(460, top), (640, top)], "mem[addr[12:2]]", at=(470, top - 4))
+    s.wire([(460, top), (640, top)], "mem[addr[12:2]]", at=(470, top - 4))
     zx, zy = s.mux(640, 105, 26, 80, [(top, "1"), (bot, "0")], sel="mem_read")
     s.stub(640, bot, "32'b0")
     s.wire([(zx, zy), (780, zy)], "rdata[31:0]", at=(700, zy - 5))
     s.text(20, 375, "Word accesses only: addr[1:0] and addr[31:13] are ignored (no byte / halfword access).",
            size=10, anchor="start", color="#555", italic=True)
-    s.save(name)
+    s.save("memory")
 
 
 # ----------------------------------------------------------------- cpu.v
 def cpu():
-    D = 220  # datapath sits below the next-PC logic band
-
-    def Y(y):
-        return y + D
-
-    s = Svg(1180, 840, "cpu (src/cpu.v)",
-            "Single-cycle datapath: every instruction completes in one clock cycle")
-    # next-PC logic: pc_next = JAL ? pc_branch : JALR ? jalr_target : (branch_taken ? pc_branch : pc_plus4)
-    s.text(20, 72, "Next-PC logic", size=12, weight="bold", anchor="start", color="#555")
-    s.box(220, 70, 70, 34, ["pc + 4"])
-    s.box(220, 150, 70, 34, ["pc + imm"])
-    s.wire([(255, 128), (255, 150)])
-    s.text(262, 134, "imm", size=10, anchor="start")
-    s.box(250, 195, 150, 34, ["(rs1_data + imm) & ~1"])
-    s.wire([(300, 250), (300, 229)])
-    s.text(300, 262, "rs1_data", size=10)
-    s.wire([(370, 250), (370, 229)])
-    s.text(370, 262, "imm", size=10)
-    m1x, m1y = s.mux(380, 70, 26, 80, [(87, "0"), (133, "1")], sel="branch_taken")
-    s.wire([(290, 87), (380, 87)], "pc_plus4", at=(300, 82))
-    s.wire([(290, 167), (460, 167)], "pc_branch", at=(296, 162))
-    s.dot(350, 167)
-    s.wire([(350, 167), (350, 133), (380, 133)])
-    m2x, m2y = s.mux(460, 70, 30, 160, [(110, "*"), (167, "JAL"), (212, "JR")], sel="opcode")
-    s.wire([(m1x, 110), (460, 110)])
-    s.wire([(400, 212), (460, 212)], "jalr_target", at=(402, 207))
-    s.wire([(m2x, m2y), (520, m2y), (520, 275), (110, 275), (110, Y(305)), (130, Y(305))])
-    s.text(114, 292, "pc_next", size=10, anchor="start")
-    s.text(530, 120, "* = any other opcode", size=10, anchor="start", color="#555", italic=True)
-    # PC register and fetch
-    s.box(130, Y(280), 50, 50, ["PC", "reset: 0"], kind="seq", size=9)
-    s.clock(155, Y(330))
-    s.wire([(180, Y(305)), (220, Y(305))], "pc", at=(204, Y(300)))
-    s.dot(200, Y(305))
-    s.wire([(200, Y(305)), (200, 87), (220, 87)])
-    s.dot(200, 167)
-    s.wire([(200, 167), (220, 167)])
-    s.box(220, Y(260), 120, 90, ["Instruction", "memory", "(memory)"], kind="seq")
-    # instruction field bus
-    s.wire([(340, Y(305)), (370, Y(305))], "instr", at=(342, Y(300)), arrow=False)
-    s.wire([(370, Y(130)), (370, Y(445))], arrow=False)
-    s.dot(370, Y(305))
-    s.wire([(370, Y(130)), (430, Y(130))], "opcode", at=(374, Y(125)))
-    s.wire([(370, Y(270)), (430, Y(270))], "rs1 [19:15]", at=(374, Y(265)))
-    s.wire([(370, Y(300)), (430, Y(300))], "rs2 [24:20]", at=(374, Y(295)))
-    s.wire([(370, Y(330)), (430, Y(330))], "rd [11:7]", at=(374, Y(325)))
-    s.wire([(370, Y(445)), (430, Y(445))])
-    # decode
-    s.box(430, Y(100), 140, 60, ["Control", "(opcode)"], kind="ctrl")
-    for i, sig in enumerate(["alu_src", "alu_op[1:0]", "mem_read", "mem_write", "mem_to_reg", "reg_write",
-                             "branch"]):
-        s.text(585, Y(96) + i * 13, sig, size=10, anchor="start", color="#b33a3a")
-    s.wire([(570, Y(130)), (582, Y(130))], kind="ctrl", arrow=False)
-    s.box(430, Y(250), 140, 130, ["Register file", "(register_file)", "", "wdata = rd_data", "we = reg_write"],
-          kind="seq")
-    s.box(430, Y(420), 140, 50, ["Imm gen", "(by opcode)"])
-    # execute
-    s.wire([(570, Y(285)), (720, Y(285))], "rs1_data", at=(578, Y(280)))
-    s.wire([(570, Y(340)), (640, Y(340))], "rs2_data", at=(574, Y(335)))
-    s.wire([(570, Y(445)), (620, Y(445)), (620, Y(380)), (640, Y(380))], "imm", at=(576, Y(440)))
-    bx, by = s.mux(640, Y(320), 26, 80, [(Y(340), "0"), (Y(380), "1")], sel="alu_src")
-    s.wire([(bx, by), (720, by)])
-    s.box(720, Y(260), 80, 120, ["ALU", "(alu)"])
-    s.box(690, Y(420), 140, 50, ["ALU control", "(alu_op, funct3,", "funct7)"], kind="ctrl", size=10)
-    s.wire([(760, Y(420)), (760, Y(382))], "alu_control", at=(766, Y(405)), kind="ctrl")
-    # memory
-    s.wire([(800, Y(300)), (880, Y(300))], "alu_result", at=(803, Y(316)))
-    s.dot(840, Y(300))
-    s.wire([(840, Y(300)), (840, Y(240)), (1050, Y(240)), (1050, Y(290)), (1080, Y(290))])
-    s.dot(600, Y(340))
-    s.wire([(600, Y(340)), (600, Y(490)), (860, Y(490)), (860, Y(350)), (880, Y(350))], "rs2_data (store data)",
-           at=(700, Y(486)))
-    s.box(880, Y(260), 110, 120, ["Data memory", "(memory)", "", "mem_read,", "mem_write"], kind="seq")
-    s.wire([(800, Y(350)), (850, Y(350)), (850, Y(195)), (880, Y(195))], "zero", at=(806, Y(364)))
-    s.box(880, Y(150), 150, 60, ["Branch condition", "(branch, funct3,", "zero, alu_result[31])"],
-          kind="ctrl", size=10)
-    s.wire([(1030, Y(180)), (1080, Y(180))], "branch_taken", at=(1036, Y(174)), kind="ctrl")
-    # write back
-    s.wire([(990, Y(325)), (1080, Y(325))], "mem_rdata", at=(994, Y(320)))
-    wx, wy = s.mux(1080, Y(270), 28, 110, [(Y(290), "0"), (Y(325), "1"), (Y(360), "J")],
-                   sel="mem_to_reg / JAL(R)", sel_below=True)
-    s.stub(1080, Y(360), "pc_plus4")
-    s.wire([(wx, wy), (1170, wy)], "rd_data", at=(1114, wy - 5))
-    s.text(20, Y(520), "BEQ/BNE use the zero flag, BLT/BGE the sign bit of a - b; JAL/JALR write pc_plus4 to rd.",
-           size=10, anchor="start", color="#555", italic=True)
-    s.legend(20, Y(570))
-    s.save("cpu")
-
-
-# -------------------------------------------------------- cpu_pipelined.v
-def cpu_pipelined():
-    s = Svg(1500, 780, "cpu_pipelined (src/cpu_pipelined.v)",
+    s = Svg(1500, 780, "cpu (rtl/cpu.v)",
             "5-stage pipeline with EX/MEM and MEM/WB forwarding, load-use stall, "
             "jumps resolved in EX and branches resolved in MEM")
     stages = [("IF", 20, 330), ("ID", 375, 640), ("EX", 685, 980), ("MEM", 1025, 1210), ("WB", 1255, 1480)]
@@ -415,14 +311,11 @@ def cpu_pipelined():
     s.text(1050, 541, "MEM/WB forwarding", size=10, anchor="start")
 
     s.legend(20, 730)
-    s.save("cpu_pipelined")
+    s.save("cpu")
 
 
 if __name__ == "__main__":
     alu()
-    register_file(False)
-    register_file(True)
-    memory(False)
-    memory(True)
+    register_file()
+    memory()
     cpu()
-    cpu_pipelined()

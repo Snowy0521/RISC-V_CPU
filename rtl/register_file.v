@@ -1,4 +1,4 @@
-module register_file_pipelined(
+module register_file(
     input clk, // clock signal
     input we,  // write enable
     input [4:0] raddr1, // read register address 1

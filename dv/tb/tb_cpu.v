@@ -4,8 +4,8 @@
 // Optional plusargs:
 //   +trace   print the full pipeline state every cycle
 //   +events  print one line per forward / stall / flush
-//   +vcd     dump waveforms to tb_cpu_pipelined.vcd
-module tb_cpu_pipelined;
+//   +vcd     dump waveforms to tb_cpu.vcd
+module tb_cpu;
     localparam int MAX_CYCLES = 1000; // Timeout in case the halt loop is never reached
 
     logic clk = 0;
@@ -16,7 +16,7 @@ module tb_cpu_pipelined;
     int cycles = 0; // Cycles since reset was released
 
     // Instantiate CPU
-    cpu_pipelined uut (
+    cpu uut (
         .clk(clk),
         .reset(reset)
     );
@@ -70,6 +70,13 @@ module tb_cpu_pipelined;
         logic [31:0] i;
         i = offset;
         return {i[20], i[10:1], i[11], i[19:12], rd, 7'b1101111};
+    endfunction
+
+    // jalr rd, offset(rs1)
+    function automatic logic [31:0] JALR(input logic [4:0] rd, rs1, input int offset);
+        logic [31:0] i;
+        i = offset;
+        return {i[11:0], rs1, 3'b000, rd, 7'b1100111};
     endfunction
 
     // ==================================== Helpers ====================================
@@ -143,8 +150,13 @@ module tb_cpu_pipelined;
     // ================================ Performance Counters ================================
     // The program ends with `jal x0, 0` at halt_pc; it is done once that jump reaches WB
     logic [31:0] halt_pc;
+    logic [31:0] jalr_pc; // Address of the Test 12 JALR, for its return address check
     logic        halted = 0;
     int          retired = 0; // Instructions that reached WB, excluding the halt jump
+    // Every jump and branch in the test program goes forward, so retired PCs must strictly increase.
+    // This catches a wrong jump backwards (e.g. to 0, which would silently rerun the program).
+    // Replace it with an expected retired count if a test ever needs a backward jump (a loop).
+    logic [31:0] last_retired_pc_plus4 = 0;
     int          stall_cycles = 0;
     int          flush_cycles = 0;
     logic        trace;
@@ -154,8 +166,8 @@ module tb_cpu_pipelined;
         trace  = $test$plusargs("trace");
         events = $test$plusargs("events");
         if ($test$plusargs("vcd")) begin
-            $dumpfile("tb_cpu_pipelined.vcd");
-            $dumpvars(0, tb_cpu_pipelined);
+            $dumpfile("tb_cpu.vcd");
+            $dumpvars(0, tb_cpu);
         end
     end
 
@@ -169,7 +181,13 @@ module tb_cpu_pipelined;
             if (uut.flush) flush_cycles++;
             if (uut.mem_wb_valid) begin
                 if (uut.mem_wb_pc_plus4 == halt_pc + 4) halted = 1;
-                else retired++;
+                else begin
+                    retired++;
+                    if (uut.mem_wb_pc_plus4 <= last_retired_pc_plus4)
+                        $fatal(1, "PC went backwards: retired pc=0x%h after pc=0x%h",
+                               uut.mem_wb_pc_plus4 - 4, last_retired_pc_plus4 - 4);
+                    last_retired_pc_plus4 = uut.mem_wb_pc_plus4;
+                end
             end
         end
     end
@@ -233,6 +251,38 @@ module tb_cpu_pipelined;
         emit(ADDI(25, 0, 'h77));      // x25 = 0x77
         emit(SW(25, 16, 0));          // mem[0x10] = 0x77
 
+        // Test 12: JALR, rs1 forwarded from EX/MEM
+        // x29 first holds a bad target, so a JALR that reads the stale x29 jumps into empty memory
+        emit(ADDI(29, 0, 'h300));     // x29 = 0x300 (stale value)
+        emit(NOP());
+        emit(NOP());
+        emit(NOP());
+        jalr_pc = (n_inst + 1) * 4;
+        emit(ADDI(29, 0, jalr_pc + 8)); // x29 = JALR target
+        emit(JALR(26, 29, 0));        // x26 = jalr_pc + 4, jump to x29
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(ADDI(28, 0, 9));         // jump target: x28 = 9
+
+        // Test 13: Taken branch in MEM wins over a wrong-path JALR in EX
+        emit(BEQ(0, 0, 16));          // taken, skip next three
+        emit(JALR(30, 0, 'h300));     // wrong path: must not redirect the PC or write x30
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(ADDI(31, 0, 13));        // branch target: x31 = 13
+
+        // Test 14: x0 is never written and never forwarded
+        emit(ADDI(0, 0, -1));         // discarded
+        emit(SW(0, 'h20, 0));         // mem[0x20] = x0 = 0, x0 write in EX/MEM (rs1 and rs2 paths)
+        emit(ADDI(0, 0, -1));         // discarded
+        emit(NOP());
+        emit(SW(0, 'h2C, 0));         // mem[0x2C] = x0 = 0, x0 write in MEM/WB (rs1 and rs2 paths)
+
+        // Test 15: 12-bit immediate sign extension at the boundaries
+        emit(ADDI(29, 0, 2047));      // x29 = 0x7FF
+        emit(SW(29, 'h24, 0));        // mem[0x24] = 0x7FF
+        emit(ADDI(29, 0, -2048));     // x29 = 0xFFFFF800
+        emit(SW(29, 'h28, 0));        // mem[0x28] = 0xFFFFF800
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -241,6 +291,8 @@ module tb_cpu_pipelined;
         uut.data_memory.mem[0] = 32'h4;
         uut.data_memory.mem[1] = 32'h8;
         uut.data_memory.mem[3] = 32'h8;
+        uut.data_memory.mem[8]  = 32'hDEAD_BEEF; // Test 14 must overwrite both with 0
+        uut.data_memory.mem[11] = 32'hDEAD_BEEF;
     endtask
 
     task automatic check_results();
@@ -280,6 +332,21 @@ module tb_cpu_pipelined;
         // Test 11
         check_reg(25, 32'h77, "addi");
         check_mem(32'h10, 32'h77, "store data forward");
+        // Test 12
+        check_reg(26, jalr_pc + 4, "jalr return address");
+        check_reg(28, 32'h9, "jalr target");
+        // Test 12 & 13
+        check_reg(27, 32'h0, "skipped by jalr / branch");
+        // Test 13
+        check_reg(30, 32'h0, "wrong-path jalr not executed");
+        check_reg(31, 32'hD, "branch target over jalr");
+        // Test 14
+        check_reg(0, 32'h0, "x0 not writable");
+        check_mem(32'h20, 32'h0, "x0 never forwarded (EX/MEM)");
+        check_mem(32'h2C, 32'h0, "x0 never forwarded (MEM/WB)");
+        // Test 15
+        check_mem(32'h24, 32'h7FF, "imm 2047");
+        check_mem(32'h28, 32'hFFFF_F800, "imm -2048");
     endtask
 
     // ==================================== Main ====================================

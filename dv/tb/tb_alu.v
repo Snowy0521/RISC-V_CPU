@@ -8,6 +8,7 @@ module tb_alu;
     reg [3:0] alu_control;
     wire [31:0] result;
     wire zero;
+    integer errors = 0; // Failed checks; a non-zero count fails the run
 
     // Instantiate the ALU
     alu uut (
@@ -42,6 +43,7 @@ module tb_alu;
       
         if (result !== (a & b)) begin
             $display(" Test Failed: Result mismatch");
+            errors = errors + 1;
         end else begin
             $display(" Test Passed");
         end     
@@ -57,6 +59,7 @@ module tb_alu;
         $display (" Actual Result: 32'h%h", result);   
         if (result !== (a | b)) begin
             $display(" Test Failed: Result mismatch");
+            errors = errors + 1;
         end else begin
             $display(" Test Passed");
         end
@@ -72,6 +75,7 @@ module tb_alu;
         $display (" Actual Result: 32'h%h", result);
         if (result !== (a + b)) begin
             $display(" Test Failed: Result mismatch");
+            errors = errors + 1;
         end else begin
             $display(" Test Passed");      
         end 
@@ -87,6 +91,7 @@ module tb_alu;
         $display (" Actual Result: 32'h%h", result);
         if (result !== (a - b)) begin
             $display(" Test Failed: Result mismatch");
+            errors = errors + 1;
         end else begin
             $display(" Test Passed");   
         end 
@@ -102,6 +107,7 @@ module tb_alu;
         $display (" Actual Result: 32'b%b", result);
         if (result !== ((a < b) ? 32'b1 : 32'b0)) begin
             $display(" Test Failed: Result mismatch");
+            errors = errors + 1;
         end else begin
             $display(" Test Passed"); 
         end           
@@ -117,6 +123,7 @@ module tb_alu;
         $display (" Actual Result: 32'h%h", result);
         if (result !== ~(a | b)) begin
             $display(" Test Failed: Result mismatch");
+            errors = errors + 1;
         end else begin
             $display(" Test Passed");  
         end 
@@ -133,11 +140,13 @@ module tb_alu;
         $display (" Zero Flag: 1'b%b", zero);
         if (result !== (a + b) || zero !== 1'b1) begin
             $display(" Test Failed: Result or Zero flag mismatch");
+            errors = errors + 1;
         end else begin
             $display(" Test Passed");   
         end 
 
         $display("---------- ALU Testbench Completed ----------");
+        if (errors != 0) $fatal(1, "ALU tests failed: %0d check(s) failed", errors);
         $finish; // End the simulation        
     end 
 

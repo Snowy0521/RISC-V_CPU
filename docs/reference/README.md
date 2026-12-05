@@ -16,12 +16,11 @@ Chapter 4, *The Processor*, is the basis for this design:
 
 | Book topic | Where it shows up here |
 |---|---|
-| Single-cycle datapath and control | `src/cpu.v` |
-| ALU control (`ALUOp` 00 / 01 / 10, 4-bit ALU control codes 0000 AND, 0001 OR, 0010 ADD, 0110 SUB, 0111 SLT, 1100 NOR) | `src/alu.v`, ALU control in both CPUs |
-| Pipelined datapath, pipeline registers IF/ID, ID/EX, EX/MEM, MEM/WB | `src/cpu_pipelined.v` |
-| Data hazards: forwarding conditions, EX hazard before MEM hazard | Forwarding unit in `src/cpu_pipelined.v` |
-| Load-use hazard detection and stalling | Hazard detection unit in `src/cpu_pipelined.v` |
-| Control hazards: branch resolved in MEM, flush of the instructions behind it | Branch logic in `src/cpu_pipelined.v` (see README, Bugs Found in Design Review) |
+| ALU control (`ALUOp` 00 / 01 / 10, 4-bit ALU control codes 0000 AND, 0001 OR, 0010 ADD, 0110 SUB, 0111 SLT, 1100 NOR) | `rtl/alu.v`, ALU control in `rtl/cpu.v` |
+| Pipelined datapath, pipeline registers IF/ID, ID/EX, EX/MEM, MEM/WB | `rtl/cpu.v` |
+| Data hazards: forwarding conditions, EX hazard before MEM hazard | Forwarding unit in `rtl/cpu.v` |
+| Load-use hazard detection and stalling | Hazard detection unit in `rtl/cpu.v` |
+| Control hazards: branch resolved in MEM, flush of the instructions behind it | Branch logic in `rtl/cpu.v` (see README, Bugs Found in Design Review) |
 
 The ALU's NOR operation and the 4-bit control codes come from the book's teaching ALU (they originate in the MIPS edition). RV32I itself has no NOR and needs XOR instead, which is one of the gaps listed under Known Limitations in the top-level README.
 

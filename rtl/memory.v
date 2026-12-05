@@ -1,4 +1,4 @@
-module memory_pipelined(
+module memory(
     input clk,
     input mem_read,  // read enable
     input mem_write, // write enable
@@ -11,9 +11,7 @@ module memory_pipelined(
     // Read operation
     // The two least significant bits of addr indicates the byte's position within its word (byte offset)
     // The upper 11 bits [12:2] indicate which the word it belongs to (word address))
-    assign rdata = (mem_read) ? 
-                   (mem_write ? wdata : mem[addr[12:2]]) :  // If both read and write, return write data
-                   32'b0;
+    assign rdata = (mem_read) ? mem[addr[12:2]] : 32'b0; // If read enabled, output the data at the address; else output 0
 
 
     // Write operation
