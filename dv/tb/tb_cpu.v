@@ -290,13 +290,13 @@ module tb_cpu;
         emit(ADDI(11, 0, 1));         // x11 = 1, older write, in MEM/WB
         emit(ADDI(11, 0, 2));         // x11 = 2, newer write, in EX/MEM
         emit(ADD(11, 11, 0));         // x11 in rs1: must get 2 (EX/MEM) not 1 (MEM/WB)
-        emit(NOP());
+        emit(NOP());                  // for symmetry with the rs2 case below
         emit(SW(11, 'h30, 0));        // mem[0x30] = x11 = 2
 
         emit(ADDI(11, 0, 3));         // x11 = 3, older write, in MEM/WB
         emit(ADDI(11, 0, 4));         // x11 = 4, newer write, in EX/MEM
         emit(ADD(11, 0, 11));         // x11 in rs2: must get 4 (EX/MEM) not 3 (MEM/WB)
-        emit(NOP());
+        emit(NOP());                  // nop keeps sw from seeing two writers of x11, which would redo the priority choice and mask a wrong add 
         emit(SW(11, 'h34, 0));        // mem[0x34] = x11 = 4
 
         // Halt: jump to self
