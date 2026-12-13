@@ -148,8 +148,7 @@ MUTANTS = [
              " && \n        !" + EXMEM_HIT_RS1 + ") begin \n            forward_a = 2'b01;",
              ") begin \n            forward_a = 2'b01;"),
         ],
-        expect="survives",
-        note="known gap: no test has two older writers of the same rd in flight (plan W1)",
+        expect="killed", killer="[FAIL] mem[0x30] forwarding priority rs1",
     ),
     dict(
         id="m16_fwd_priority_rs2",
@@ -162,8 +161,7 @@ MUTANTS = [
              " && \n        !" + EXMEM_HIT_RS2 + ") begin \n            forward_b = 2'b01;",
              ") begin \n            forward_b = 2'b01;"),
         ],
-        expect="survives",
-        note="known gap: no test has two older writers of the same rd in flight (plan W1)",
+        expect="killed", killer="[FAIL] mem[0x34] forwarding priority rs2",
     ),
     dict(
         id="m17_no_branch_bubble",

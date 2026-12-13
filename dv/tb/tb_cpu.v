@@ -286,6 +286,19 @@ module tb_cpu;
         emit(ADDI(29, 0, -2048));     // x29 = 0xFFFFF800
         emit(SW(29, 'h28, 0));        // mem[0x28] = 0xFFFFF800
 
+        // Test 16: forwarding priority, EX/MEM over MEM/WB
+        emit(ADDI(11, 0, 1));         // x11 = 1, older write, in MEM/WB
+        emit(ADDI(11, 0, 2));         // x11 = 2, newer write, in EX/MEM
+        emit(ADD(11, 11, 0));         // x11 in rs1: must get 2 (EX/MEM) not 1 (MEM/WB)
+        emit(NOP());
+        emit(SW(11, 'h30, 0));        // mem[0x30] = x11 = 2
+
+        emit(ADDI(11, 0, 3));         // x11 = 3, older write, in MEM/WB
+        emit(ADDI(11, 0, 4));         // x11 = 4, newer write, in EX/MEM
+        emit(ADD(11, 0, 11));         // x11 in rs2: must get 4 (EX/MEM) not 3 (MEM/WB)
+        emit(NOP());
+        emit(SW(11, 'h34, 0));        // mem[0x34] = x11 = 4
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -350,6 +363,9 @@ module tb_cpu;
         // Test 15
         check_mem(32'h24, 32'h7FF, "imm 2047");
         check_mem(32'h28, 32'hFFFF_F800, "imm -2048");
+        // Test 16
+        check_mem(32'h30, 32'h2, "forwarding priority rs1");
+        check_mem(32'h34, 32'h4, "forwarding priority rs2");
     endtask
 
     // ==================================== Main ====================================
