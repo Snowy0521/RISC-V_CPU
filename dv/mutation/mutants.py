@@ -191,4 +191,12 @@ MUTANTS = [
                 "assign flush = branch_condition_met;")],
         expect="killed", killer="PC went backwards",
     ),
+    dict(
+        id="m20_stall_no_valid",
+        desc="hazard unit: drop id_ex_valid from the load-use stall condition",
+        edits=[(CPU,
+                "assign stall = id_ex_valid && id_ex_mem_read_enable &&",
+                "assign stall = id_ex_mem_read_enable &&")],
+        expect="survives", note="equivalent mutant: id_ex_valid == 0 implies id_ex_mem_read_enable == 0, so the condition is unchanged",
+    ),
 ]
