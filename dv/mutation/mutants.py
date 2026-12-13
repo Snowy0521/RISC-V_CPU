@@ -197,4 +197,11 @@ MUTANTS = [
                 "assign stall = id_ex_mem_read_enable &&")],
         expect="survives", note="equivalent mutant: id_ex_valid == 0 implies id_ex_mem_read_enable == 0, so the condition is unchanged",
     ),
+    dict(
+        id="m21_no_memwb_fwd",
+        desc="forwarding: MEM/WB forwarding never selected (rs1 and rs2)",
+        edits=[(CPU, "forward_a = 2'b01;", "forward_a = 2'b00;"),
+               (CPU, "forward_b = 2'b01;", "forward_b = 2'b00;")],
+        expect="killed", killer="[FAIL] x8 MEM/WB forward",
+    ),
 ]
