@@ -82,8 +82,8 @@ module tb_cpu;
     // lui rd, imm
     function automatic logic [31:0] LUI(input logic [4:0] rd, input int imm);
         logic [31:0] i;
-        i = imm<<12; // Shift left by 12 to place the immediate in bits [31:12]
-        return {i[31:12], rd, 7'b0110111};
+        i = imm; 
+        return {i[19:0], rd, 7'b0110111};
     endfunction
 
     // ==================================== Helpers ====================================
