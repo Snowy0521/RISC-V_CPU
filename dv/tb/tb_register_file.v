@@ -4,7 +4,7 @@
 
 module tb_register_file;
     reg clk;
-    reg we; 
+    reg we;
     reg [4:0] raddr1, raddr2, waddr;
     reg [31:0] wdata;
     wire [31:0] rdata1, rdata2;
@@ -37,10 +37,10 @@ module tb_register_file;
         wdata = 0;
 
 
-        // Start of test 
+        // Start of test
         $display("-------------------------------");
         $display("Starting register file test...");
-    
+
 
         // Wait for global reset
         #20;
@@ -62,9 +62,9 @@ module tb_register_file;
         end else begin
             $display("Read failed: expected 0x12345678, got 0x%h", rdata1);
             errors = errors + 1;
-        end 
+        end
 
-        // Write and read from different registers 
+        // Write and read from different registers
         $display("Test3: Writing 0xdeadbeef to register x2 (stack pointer), reading from x1 and x2");
         we = 1;
         waddr = 5'b00010; // x2 (stack pointer)
@@ -135,6 +135,6 @@ module tb_register_file;
     	$display("Testbench finished.");
     	if (errors != 0) $fatal(1, "Register file tests failed: %0d check(s) failed", errors);
     	$finish;
-    end 
-	
+    end
+
 endmodule

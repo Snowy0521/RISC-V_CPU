@@ -17,21 +17,21 @@ module memory(
     // Write operation
     // Plain always here: the initial block below also drives mem, which always_ff forbids
     always @(posedge clk) begin
-        if (mem_write) begin 
+        if (mem_write) begin
             mem[addr[12:2]] <= wdata;
-        end 
-    end 
+        end
+    end
 
     // Initialize memory to zero
-    initial begin 
+    initial begin
         // Initialize all memory to zero first
         for (integer i = 0; i < 2048; i = i + 1) begin
             mem[i] = 32'h00000000;
         end
-        
+
         // Try to load from file, but don't fail if file doesn't exist
         $readmemh("bin/firmware.img", mem); // Load memory from a file
-    end 
+    end
 
     // Handle unused address bits (word-aligned memory access)
     // We only use addr[12:2] for word addressing, bits [31:13,1:0] are unused

@@ -8,14 +8,14 @@ MEMORY
 
 SECTIONS
 {
-    .text : 
+    .text :
     {
         *(.text)
         *(.rodata)
         _etext = .;  /* End of text section */
     } > rom
 
-    .data : 
+    .data :
     {
         _sdata = .;  /* Start of data section */
         *(.data)

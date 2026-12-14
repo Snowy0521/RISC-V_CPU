@@ -16,7 +16,7 @@ module alu (
     parameter ALU_SLT = 4'b0111;
     parameter ALU_NOR = 4'b1100;
     //parameter ALU_NAND = 4'b1101; // Uncomment if NAND is needed
-    
+
     // ALU operations
     always_comb begin
         case (alu_control)

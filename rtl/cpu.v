@@ -24,13 +24,13 @@ module cpu(
     // IF/ID Pipeline Register
     logic [31:0] if_id_pc;
     logic [31:0] if_id_instruction;
-    logic [31:0] if_id_pc_plus4; 
+    logic [31:0] if_id_pc_plus4;
     logic        if_id_valid;
 
     // ID/EX Pipeline Register
     logic [31:0] id_ex_pc;
     logic [31:0] id_ex_rs1_data;
-    logic [31:0] id_ex_rs2_data;    
+    logic [31:0] id_ex_rs2_data;
     logic [31:0] id_ex_imm;
     logic [31:0] id_ex_pc_plus4;
     logic        id_ex_valid;
@@ -44,8 +44,8 @@ module cpu(
     logic  [2:0] id_ex_funct3;
     logic  [6:0] id_ex_funct7; // For distinguishing ADD/SUB
     logic  [6:0] id_ex_opcode;
-    logic  [4:0] id_ex_rs1_addr; 
-    logic  [4:0] id_ex_rs2_addr; 
+    logic  [4:0] id_ex_rs1_addr;
+    logic  [4:0] id_ex_rs2_addr;
     logic  [4:0] id_ex_rd_addr;
     logic        id_ex_reg_write_enable;
 
@@ -54,7 +54,7 @@ module cpu(
     logic [31:0] ex_mem_alu_result;
     logic [31:0] ex_mem_rs2_data; // For store instruction
     logic [31:0] ex_mem_pc_plus4;
-    logic        ex_mem_valid; 
+    logic        ex_mem_valid;
 
     logic        ex_mem_zero;
     logic        ex_mem_branch;
@@ -81,7 +81,7 @@ module cpu(
     logic [31:0] pc_plus4; // PC + 4 for next instruction fetch
     logic [31:0] pc_next; // Next program counter
     logic [31:0] instruction; // Current instruction
-    logic        flush; // Flush signal 
+    logic        flush; // Flush signal
 
     assign pc_plus4 = pc + 32'd4;
 
@@ -96,28 +96,28 @@ module cpu(
         if (id_ex_valid) begin
             if(id_ex_opcode == OPCODE_JAL) begin
                 jump_taken_ex = 1'b1;
-                jump_target_ex = id_ex_pc + id_ex_imm; 
+                jump_target_ex = id_ex_pc + id_ex_imm;
             end else if (id_ex_opcode == OPCODE_JALR) begin
                 jump_taken_ex = 1'b1;
                 jump_target_ex = (alu_a + id_ex_imm) & ~32'b1;
-            end 
-        end 
-    end 
-    
+            end
+        end
+    end
+
     // Branch logic in MEM stage
     logic branch_condition_met;
     always_comb begin
         branch_condition_met = 1'b0;
-        if (ex_mem_valid && ex_mem_branch) begin 
+        if (ex_mem_valid && ex_mem_branch) begin
             case (ex_mem_funct3)
                 3'b000: branch_condition_met = ex_mem_zero; // BEQ: branch if equal
-                3'b001: branch_condition_met = ~ex_mem_zero; // BNE: branch if not equal 
-                3'b100: branch_condition_met = ex_mem_alu_result[31]; // BLT: branch if less than 
+                3'b001: branch_condition_met = ~ex_mem_zero; // BNE: branch if not equal
+                3'b100: branch_condition_met = ex_mem_alu_result[31]; // BLT: branch if less than
                 3'b101: branch_condition_met = ex_mem_zero | ~ex_mem_alu_result[31]; // BGE: branch if greater or equal
                 default: branch_condition_met = 1'b0;
             endcase
-        end 
-    end 
+        end
+    end
 
     assign flush = jump_taken_ex || branch_condition_met;
 
@@ -132,7 +132,7 @@ module cpu(
             pc_next = pc; // Hold the PC value during stall
         end else begin
             pc_next = pc_plus4; // Default: PC + 4
-        end 
+        end
     end
 
     // PC update
@@ -168,7 +168,7 @@ module cpu(
             if_id_valid <= 1'b1;
         end
         // If stall, hold the values (do not update)
-    end 
+    end
 
     // ==================================== ID Stage ====================================
 
@@ -194,7 +194,7 @@ module cpu(
     assign funct3 = if_id_instruction[14:12];
     assign rs1_addr = (opcode == OPCODE_LUI || opcode == OPCODE_AUIPC) ? 5'd0 : if_id_instruction[19:15];
     assign rs2_addr = if_id_instruction[24:20];
-    assign funct7 = if_id_instruction[31:25]; 
+    assign funct7 = if_id_instruction[31:25];
 
     // Immediate generation (I-type, S-type, B-type, U-type, J-type)
     always_comb begin
@@ -212,7 +212,7 @@ module cpu(
             default:
                 imm = 32'b0;
         endcase
-    end 
+    end
 
     // Control unit
     always_comb begin
@@ -251,7 +251,7 @@ module cpu(
                 OPCODE_BRANCH: begin // Branch instructions
                     branch = 1'b1; // Enable branch
                     alu_op = 2'b01; // SUB operation
-                end 
+                end
                 OPCODE_JAL: begin // JAL instruction
                     reg_write_enable = 1'b1; // Enable register write
                 end
@@ -265,11 +265,11 @@ module cpu(
                     reg_write_enable = 1'b1; // Enable register write
                     alu_op = 2'b00; // ADD operation (to pass immediate)
                 end
-                default: begin 
+                default: begin
                 end
             endcase
-        end  
-    end 
+        end
+    end
 
     // Instantiate the register file
     register_file register_file_init(
@@ -277,7 +277,7 @@ module cpu(
         .we(mem_wb_valid && mem_wb_reg_write_enable), // Write enable from WB stage
         .raddr1(rs1_addr),
         .raddr2(rs2_addr),
-        .waddr(mem_wb_rd_addr), 
+        .waddr(mem_wb_rd_addr),
         .wdata(rd_data_wb), // Data to write back to register
         .rdata1(rs1_data),
         .rdata2(rs2_data)
@@ -339,10 +339,10 @@ module cpu(
             id_ex_branch <= branch;
             id_ex_reg_write_enable <= reg_write_enable;
         end
-    end 
+    end
 
     // -------------------------------- Hazard Detection Unit --------------------------------
-    assign stall = id_ex_valid && id_ex_mem_read_enable && 
+    assign stall = id_ex_valid && id_ex_mem_read_enable &&
                    ((id_ex_rd_addr == rs1_addr) || (id_ex_rd_addr == rs2_addr)) && (id_ex_rd_addr != 0);
 
     // ==================================== EX Stage ====================================
@@ -363,14 +363,14 @@ module cpu(
             2'b01: alu_control = 4'b0110; // SUB for branch
             2'b10: begin // R-type or I-type arithmetic
                 case (id_ex_funct3)
-                    3'b000: alu_control = (id_ex_funct7 == 7'b0100000) ? 4'b0110 : 4'b0010; // ADD/SUB    
+                    3'b000: alu_control = (id_ex_funct7 == 7'b0100000) ? 4'b0110 : 4'b0010; // ADD/SUB
                     3'b111: alu_control = 4'b0000; // AND
                     3'b110: alu_control = 4'b0001; // OR
                     3'b010: alu_control = 4'b0111; // SLT
                     3'b100: alu_control = 4'b1100; // NOR
                     default: alu_control = 4'b0000; // Default case
                 endcase
-            end 
+            end
             default: alu_control = 4'b0000; // Default case
         endcase
     end
@@ -393,7 +393,7 @@ module cpu(
             ex_mem_zero <= 1'b0;
             ex_mem_rd_addr <= 5'b0;
             ex_mem_pc_plus4 <= 32'b0;
-            
+
             ex_mem_valid <= 1'b0;
             ex_mem_branch <= 1'b0;
             ex_mem_mem_read_enable <= 1'b0;
@@ -425,29 +425,29 @@ module cpu(
             ex_mem_reg_write_enable <= id_ex_reg_write_enable;
             ex_mem_funct3 <= id_ex_funct3;
         end
-    end 
+    end
 
     // -------------------------------- Forwarding Unit --------------------------------
     // Forwarding logic for ALU operand A
-    always_comb begin 
-        if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr)) begin 
+    always_comb begin
+        if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr)) begin
             forward_a = 2'b10; // Forward from EX/MEM
-        end else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs1_addr) && 
-        !(ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr))) begin 
+        end else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs1_addr) &&
+        !(ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr))) begin
             forward_a = 2'b01; // Forward from MEM/WB
-        end else begin 
+        end else begin
             forward_a = 2'b00; // No forwarding
         end
     end
 
     // Forwarding logic for ALU operand B
-    always_comb begin 
-        if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs2_addr)) begin 
+    always_comb begin
+        if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs2_addr)) begin
             forward_b = 2'b10; // Forward from EX/MEM
-        end else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs2_addr) && 
-        !(ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs2_addr))) begin 
+        end else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs2_addr) &&
+        !(ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs2_addr))) begin
             forward_b = 2'b01; // Forward from MEM/WB
-        end else begin 
+        end else begin
             forward_b = 2'b00; // No forwarding
         end
     end
@@ -504,7 +504,7 @@ module cpu(
             mem_wb_rd_addr <= ex_mem_rd_addr;
             mem_wb_reg_write_enable <= ex_mem_reg_write_enable;
             mem_wb_pc_plus4 <= ex_mem_pc_plus4;
-            mem_wb_valid <= ex_mem_valid; 
+            mem_wb_valid <= ex_mem_valid;
         end
     end
 
@@ -515,6 +515,6 @@ module cpu(
             default: rd_data_wb = mem_wb_mem_to_reg ? mem_wb_mem_rdata : mem_wb_alu_result;
         endcase
     end
-    
+
 
 endmodule

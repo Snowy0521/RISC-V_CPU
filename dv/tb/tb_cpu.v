@@ -82,7 +82,7 @@ module tb_cpu;
     // lui rd, imm
     function automatic logic [31:0] LUI(input logic [4:0] rd, input int imm);
         logic [31:0] i;
-        i = imm; 
+        i = imm;
         return {i[19:0], rd, 7'b0110111};
     endfunction
 
@@ -303,7 +303,7 @@ module tb_cpu;
         emit(ADDI(11, 0, 3));         // x11 = 3, older write, in MEM/WB
         emit(ADDI(11, 0, 4));         // x11 = 4, newer write, in EX/MEM
         emit(ADD(11, 0, 11));         // x11 in rs2: must get 4 (EX/MEM) not 3 (MEM/WB)
-        emit(NOP());                  // nop keeps sw from seeing two writers of x11, which would redo the priority choice and mask a wrong add 
+        emit(NOP());                  // nop keeps sw from seeing two writers of x11, which would redo the priority choice and mask a wrong add
         emit(SW(11, 'h34, 0));        // mem[0x34] = x11 = 4
 
         // Test 17: LUI instruction
