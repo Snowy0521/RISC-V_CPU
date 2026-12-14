@@ -79,6 +79,13 @@ module tb_cpu;
         return {i[11:0], rs1, 3'b000, rd, 7'b1100111};
     endfunction
 
+    // lui rd, imm
+    function automatic logic [31:0] LUI(input logic [4:0] rd, input int imm);
+        logic [31:0] i;
+        i = imm<<12; // Shift left by 12 to place the immediate in bits [31:12]
+        return {i[31:12], rd, 7'b0110111};
+    endfunction
+
     // ==================================== Helpers ====================================
     int n_inst = 0; // Number of instructions emitted so far
 
@@ -299,6 +306,11 @@ module tb_cpu;
         emit(NOP());                  // nop keeps sw from seeing two writers of x11, which would redo the priority choice and mask a wrong add 
         emit(SW(11, 'h34, 0));        // mem[0x34] = x11 = 4
 
+        // Test 17: LUI instruction
+        emit(ADDI(11, 0, 'h77));      // x11 = 0x77, read only if LUI wrongly treats [19:15] as rs1
+        emit(LUI(11, 32'h12358));     // x11 = 0x12358000, imm[7:3] = 01011, so bits [19:15] = 01011 = x11, must not read x11 as rs1
+        emit(SW(11, 'h38, 0));        // mem[0x38] = x11 = 0x12358000
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -366,6 +378,8 @@ module tb_cpu;
         // Test 16
         check_mem(32'h30, 32'h2, "forwarding priority rs1");
         check_mem(32'h34, 32'h4, "forwarding priority rs2");
+        // Test 17
+        check_mem(32'h38, 32'h12358000, "lui");
     endtask
 
     // ==================================== Main ====================================

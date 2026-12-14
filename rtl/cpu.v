@@ -192,7 +192,7 @@ module cpu(
     assign opcode = if_id_instruction[6:0];
     assign rd_addr = if_id_instruction[11:7];
     assign funct3 = if_id_instruction[14:12];
-    assign rs1_addr = if_id_instruction[19:15];
+    assign rs1_addr = (opcode == OPCODE_LUI || opcode == OPCODE_AUIPC) ? 5'd0 : if_id_instruction[19:15];
     assign rs2_addr = if_id_instruction[24:20];
     assign funct7 = if_id_instruction[31:25]; 
 
@@ -259,6 +259,11 @@ module cpu(
                     alu_src = 1'b1; // Immediate
                     reg_write_enable = 1'b1; // Enable register write
                     alu_op = 2'b00; // ADD operation
+                end
+                OPCODE_LUI: begin // LUI instruction
+                    alu_src = 1'b1; // Immediate
+                    reg_write_enable = 1'b1; // Enable register write
+                    alu_op = 2'b00; // ADD operation (to pass immediate)
                 end
                 default: begin 
                 end

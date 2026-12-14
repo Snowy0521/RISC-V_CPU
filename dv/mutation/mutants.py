@@ -204,4 +204,12 @@ MUTANTS = [
                (CPU, "forward_b = 2'b01;", "forward_b = 2'b00;")],
         expect="killed", killer="[FAIL] x8 MEM/WB forward",
     ),
+    dict(
+        id="m22_utype_reads_rs1",
+        desc="U-type instructions (LUI/AUIPC) read rs1 instead of using 0",
+        edits=[(CPU,
+                "assign rs1_addr = (opcode == OPCODE_LUI || opcode == OPCODE_AUIPC) ? 5'd0 : if_id_instruction[19:15];",
+                "assign rs1_addr = if_id_instruction[19:15];")],
+        expect="killed", killer="[FAIL] mem[0x38] lui", 
+    ),
 ]
