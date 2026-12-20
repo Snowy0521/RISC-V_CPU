@@ -13,6 +13,7 @@ module alu (
     parameter ALU_OR  = 4'b0001;
     parameter ALU_ADD = 4'b0010;
     parameter ALU_XOR = 4'b0011;
+    parameter ALU_SLTU = 4'b0101; // Set Less Than Unsigned
     parameter ALU_SUB = 4'b0110;
     parameter ALU_SLT = 4'b0111;
     parameter ALU_SLL = 4'b1000;
@@ -29,7 +30,8 @@ module alu (
             ALU_ADD: result = a + b; // ADD
             ALU_XOR: result = a ^ b; // XOR
             ALU_SUB: result = a - b; // SUBTRACT
-            ALU_SLT: result = (a < b) ? 32'b1 : 32'b0; // SLT (Set Less Than)
+            ALU_SLT: result = ($signed(a) < $signed(b)) ? 32'b1 : 32'b0; // SLT (Set Less Than)
+            ALU_SLTU: result = (a < b) ? 32'b1 : 32'b0; // SLTU (Set Less Than Unsigned)
             ALU_SLL: result = a << b[4:0]; // Shift Left Logical
             ALU_SRL: result = a >> b[4:0]; // Shift Right Logical
             ALU_SRA: result = $signed(a) >>> b[4:0]; // Shift Right Arithmetic

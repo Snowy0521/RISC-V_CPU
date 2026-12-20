@@ -112,8 +112,10 @@ module cpu(
             case (ex_mem_funct3)
                 3'b000: branch_condition_met = ex_mem_zero; // BEQ: branch if equal
                 3'b001: branch_condition_met = ~ex_mem_zero; // BNE: branch if not equal
-                3'b100: branch_condition_met = ex_mem_alu_result[31]; // BLT: branch if less than
-                3'b101: branch_condition_met = ex_mem_zero | ~ex_mem_alu_result[31]; // BGE: branch if greater or equal
+                3'b100: branch_condition_met = ex_mem_alu_result[0]; // BLT: branch if less than
+                3'b101: branch_condition_met = ~ex_mem_alu_result[0]; // BGE: branch if greater or equal
+                3'b110: branch_condition_met = ex_mem_alu_result[0]; // BLTU: branch if less than unsigned
+                3'b111: branch_condition_met = ~ex_mem_alu_result[0]; // BGEU: branch if greater or equal unsigned
                 default: branch_condition_met = 1'b0;
             endcase
         end
@@ -365,7 +367,13 @@ module cpu(
     always_comb begin
         case (id_ex_alu_op)
             2'b00: alu_control = 4'b0010; // ADD for load/store
-            2'b01: alu_control = 4'b0110; // SUB for branch
+            2'b01: begin // Branch: compare in the ALU
+                case (id_ex_funct3)
+                    3'b100, 3'b101: alu_control = 4'b0111; // BLT/BGE: SLT
+                    3'b110, 3'b111: alu_control = 4'b0101; // BLTU/BGEU: SLTU
+                    default:        alu_control = 4'b0110; // BEQ/BNE: SUB, use zero
+                endcase
+            end
             2'b10: begin // R-type or I-type arithmetic
                 case (id_ex_funct3)
                     3'b000: alu_control = (id_ex_funct7 == 7'b0100000) && (id_ex_opcode == OPCODE_R_TYPE) ? 4'b0110 : 4'b0010; // ADD/SUB
@@ -373,6 +381,7 @@ module cpu(
                     3'b111: alu_control = 4'b0000; // AND
                     3'b110: alu_control = 4'b0001; // OR
                     3'b010: alu_control = 4'b0111; // SLT
+                    3'b011: alu_control = 4'b0101; // SLTU
                     3'b100: alu_control = 4'b0011; // XOR
                     3'b101: alu_control = (id_ex_funct7 == 7'b0100000) ? 4'b1010 : 4'b1001; // SRL/SRA
                     default: alu_control = 4'b0000; // Default case

@@ -133,6 +133,29 @@ module tb_cpu;
         return {7'b0100000, i[4:0], rs1, 3'b101, rd, 7'b0010011};
     endfunction
 
+    // Compare branches: same encoding as BEQ, different funct3
+    function automatic logic [31:0] b_type(input logic [2:0] funct3, input logic [4:0] rs1, rs2, input int offset);
+        logic [31:0] i;
+        i = offset;
+        return {i[12], i[10:5], rs2, rs1, funct3, i[4:1], i[11], 7'b1100011};
+    endfunction
+    function automatic logic [31:0] BLT (input logic [4:0] rs1, rs2, input int offset); return b_type(3'b100, rs1, rs2, offset); endfunction
+    function automatic logic [31:0] BGE (input logic [4:0] rs1, rs2, input int offset); return b_type(3'b101, rs1, rs2, offset); endfunction
+    function automatic logic [31:0] BLTU(input logic [4:0] rs1, rs2, input int offset); return b_type(3'b110, rs1, rs2, offset); endfunction
+    function automatic logic [31:0] BGEU(input logic [4:0] rs1, rs2, input int offset); return b_type(3'b111, rs1, rs2, offset); endfunction
+
+    function automatic logic [31:0] SLT (input logic [4:0] rd, rs1, rs2); return r_type(7'b0000000, rs2, rs1, 3'b010, rd); endfunction
+    function automatic logic [31:0] SLTU(input logic [4:0] rd, rs1, rs2); return r_type(7'b0000000, rs2, rs1, 3'b011, rd); endfunction
+
+    // slti / sltiu rd, rs1, imm (the immediate is sign-extended for both)
+    function automatic logic [31:0] i_alu(input logic [2:0] funct3, input logic [4:0] rd, rs1, input int imm);
+        logic [31:0] i;
+        i = imm;
+        return {i[11:0], rs1, funct3, rd, 7'b0010011};
+    endfunction
+    function automatic logic [31:0] SLTI (input logic [4:0] rd, rs1, input int imm); return i_alu(3'b010, rd, rs1, imm); endfunction
+    function automatic logic [31:0] SLTIU(input logic [4:0] rd, rs1, input int imm); return i_alu(3'b011, rd, rs1, imm); endfunction
+
     // ==================================== Helpers ====================================
     int n_inst = 0; // Number of instructions emitted so far
 
@@ -386,6 +409,29 @@ module tb_cpu;
         emit(ADDI(29, 0, 1024));      // imm[11:5] = 0100000 must not decode as SUB
         emit(SW(29, 'h60, 0));        // mem[0x60] = 0x00000400
 
+        // Test 20: signed vs unsigned compares
+        // Operands: x1 = 1, x11 = 0x80000000, x12 = -5 (0xFFFFFFFB: smallest signed, largest unsigned)
+        // Each branch jumps over a store of x29 = 1: memory stays 0 if taken, becomes 1 if not taken
+        emit(ADDI(29, 0, 1));         // marker for the not-taken stores
+        emit(BLT(12, 1, 8));          // -5 < 1 signed: taken
+        emit(SW(29, 'h64, 0));        // mem[0x64] = 1 only if not taken
+        emit(BGE(12, 1, 8));          // -5 >= 1 signed: not taken
+        emit(SW(29, 'h68, 0));        // mem[0x68] = 1 only if not taken
+        emit(BLTU(12, 1, 8));         // 0xFFFFFFFB < 1 unsigned: not taken
+        emit(SW(29, 'h6C, 0));        // mem[0x6C] = 1 only if not taken
+        emit(BGEU(12, 1, 8));         // 0xFFFFFFFB >= 1 unsigned: taken
+        emit(SW(29, 'h70, 0));        // mem[0x70] = 1 only if not taken
+        emit(BLT(11, 1, 8));          // -2^31 < 1: taken; a - b overflows to positive
+        emit(SW(29, 'h74, 0));        // mem[0x74] = 1 only if not taken
+        emit(SLT(29, 12, 1));         // x29 = (-5 < 1) signed = 1
+        emit(SW(29, 'h78, 0));        // mem[0x78] = x29
+        emit(SLTU(29, 12, 1));        // x29 = (0xFFFFFFFB < 1) unsigned = 0
+        emit(SW(29, 'h7C, 0));        // mem[0x7C] = x29
+        emit(SLTI(29, 12, 1));        // x29 = (-5 < 1) signed = 1
+        emit(SW(29, 'h80, 0));        // mem[0x80] = x29
+        emit(SLTIU(29, 12, -1));      // imm sign-extends to 0xFFFFFFFF: (0xFFFFFFFB < 0xFFFFFFFF) = 1
+        emit(SW(29, 'h84, 0));        // mem[0x84] = x29
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -467,6 +513,16 @@ module tb_cpu;
         check_mem(32'h58, 32'hF800_0000, "srai");
         check_mem(32'h5C, 32'hFFFF_FFFC, "xori");
         check_mem(32'h60, 32'h0000_0400, "addi 1024");
+        // Test 20
+        check_mem(32'h64, 32'h0, "blt taken");
+        check_mem(32'h68, 32'h1, "bge not taken");
+        check_mem(32'h6C, 32'h1, "bltu not taken");
+        check_mem(32'h70, 32'h0, "bgeu taken");
+        check_mem(32'h74, 32'h0, "blt overflow taken");
+        check_mem(32'h78, 32'h1, "slt");
+        check_mem(32'h7C, 32'h0, "sltu");
+        check_mem(32'h80, 32'h1, "slti");
+        check_mem(32'h84, 32'h1, "sltiu");
     endtask
 
     // ==================================== Main ====================================

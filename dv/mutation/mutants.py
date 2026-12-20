@@ -238,4 +238,16 @@ MUTANTS = [
         edits=[(CPU, " && (id_ex_opcode == OPCODE_R_TYPE)", "")],
         expect="killed", killer="[FAIL] mem[0x60] addi 1024",
     ),
+    dict(
+        id="m26_slt_unsigned",
+        desc="ALU: SLT compares unsigned (the original SLT/SLTI bug)",
+        edits=[(ALU, "($signed(a) < $signed(b))", "(a < b)")],
+        expect="killed", killer="[FAIL] mem[0x78] slt",
+    ),
+    dict(
+        id="m27_branch_uses_sub",
+        desc="ALU control: BLT/BGE compute SUB instead of SLT, so the branch tests bit 0 of a - b",
+        edits=[(CPU, "3'b100, 3'b101: alu_control = 4'b0111;", "3'b100, 3'b101: alu_control = 4'b0110;")],
+        expect="killed", killer="[FAIL] mem[0x64] blt taken",
+    ),
 ]
