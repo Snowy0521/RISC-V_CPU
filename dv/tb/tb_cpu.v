@@ -93,6 +93,46 @@ module tb_cpu;
         return {i[19:0], rd, 7'b0010111};
     endfunction
 
+    // sll rd, rs1, rs2
+    function automatic logic [31:0] SLL(input logic [4:0] rd, rs1, rs2); return r_type(7'b0000000, rs2, rs1, 3'b001, rd); endfunction
+
+    // srl rd, rs1, rs2
+    function automatic logic [31:0] SRL(input logic [4:0] rd, rs1, rs2); return r_type(7'b0000000, rs2, rs1, 3'b101, rd); endfunction
+
+    // sra rd, rs1, rs2
+    function automatic logic [31:0] SRA(input logic [4:0] rd, rs1, rs2); return r_type(7'b0100000, rs2, rs1, 3'b101, rd); endfunction
+
+    // xor rd, rs1, rs2
+    function automatic logic [31:0] XOR(input logic [4:0] rd, rs1, rs2); return r_type(7'b0000000, rs2, rs1, 3'b100, rd); endfunction
+
+    // xori rd, rs1, imm
+    function automatic logic [31:0] XORI(input logic [4:0] rd, rs1, input int imm);
+        logic [31:0] i;
+        i = imm;
+        return {i[11:0], rs1, 3'b100, rd, 7'b0010011};
+    endfunction
+
+    // slli rd, rs1, shamt
+    function automatic logic [31:0] SLLI(input logic [4:0] rd, rs1, input int shamt);
+        logic [31:0] i;
+        i = shamt;
+        return {7'b0000000, i[4:0], rs1, 3'b001, rd, 7'b0010011};
+    endfunction
+
+    // srli rd, rs1, shamt
+    function automatic logic [31:0] SRLI(input logic [4:0] rd, rs1, input int shamt);
+        logic [31:0] i;
+        i = shamt;
+        return {7'b0000000, i[4:0], rs1, 3'b101, rd, 7'b0010011};
+    endfunction
+
+    // srai rd, rs1, shamt
+    function automatic logic [31:0] SRAI(input logic [4:0] rd, rs1, input int shamt);
+        logic [31:0] i;
+        i = shamt;
+        return {7'b0100000, i[4:0], rs1, 3'b101, rd, 7'b0010011};
+    endfunction
+
     // ==================================== Helpers ====================================
     int n_inst = 0; // Number of instructions emitted so far
 
@@ -324,6 +364,28 @@ module tb_cpu;
         emit(AUIPC(11, 'h12345));     // x11 = auipc_pc + 0x12345000
         emit(SW(11, 'h3C, 0));        // mem[0x3C] = x11 = auipc_pc + 0x12345000
 
+        // Test 19: Shifts, XOR, ADDI with the SUB funct7 pattern in its immediate
+        // Operands: x1 = 1, x3 = 3, x12 = -5 (x12[4:0] = 27, upper bits set to catch an unmasked shift amount)
+        emit(LUI(11, 'h80000));       // x11 = 0x80000000, negative so that SRA differs from SRL
+        emit(SLL(29, 1, 12));         // x29 = x1 << x12[4:0] = 1 << 27
+        emit(SW(29, 'h40, 0));        // mem[0x40] = 0x08000000
+        emit(SRL(29, 11, 12));        // x29 = x11 >> 27, zero fill
+        emit(SW(29, 'h44, 0));        // mem[0x44] = 0x00000010
+        emit(SRA(29, 11, 12));        // x29 = x11 >>> 27, sign fill
+        emit(SW(29, 'h48, 0));        // mem[0x48] = 0xFFFFFFF0
+        emit(XOR(29, 12, 3));         // x29 = x12 ^ x3 = -5 ^ 3
+        emit(SW(29, 'h4C, 0));        // mem[0x4C] = 0xFFFFFFF8
+        emit(SLLI(29, 3, 4));         // x29 = x3 << 4 = 3 * 16
+        emit(SW(29, 'h50, 0));        // mem[0x50] = 0x00000030
+        emit(SRLI(29, 11, 4));        // x29 = x11 >> 4, zero fill
+        emit(SW(29, 'h54, 0));        // mem[0x54] = 0x08000000
+        emit(SRAI(29, 11, 4));        // x29 = x11 >>> 4, sign fill
+        emit(SW(29, 'h58, 0));        // mem[0x58] = 0xF8000000
+        emit(XORI(29, 3, -1));        // x29 = ~x3
+        emit(SW(29, 'h5C, 0));        // mem[0x5C] = 0xFFFFFFFC
+        emit(ADDI(29, 0, 1024));      // imm[11:5] = 0100000 must not decode as SUB
+        emit(SW(29, 'h60, 0));        // mem[0x60] = 0x00000400
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -395,6 +457,16 @@ module tb_cpu;
         check_mem(32'h38, 32'h12358000, "lui");
         // Test 18
         check_mem(32'h3C, auipc_pc + 32'h12345000, "auipc");
+        // Test 19
+        check_mem(32'h40, 32'h0800_0000, "sll");
+        check_mem(32'h44, 32'h0000_0010, "srl");
+        check_mem(32'h48, 32'hFFFF_FFF0, "sra");
+        check_mem(32'h4C, 32'hFFFF_FFF8, "xor");
+        check_mem(32'h50, 32'h0000_0030, "slli");
+        check_mem(32'h54, 32'h0800_0000, "srli");
+        check_mem(32'h58, 32'hF800_0000, "srai");
+        check_mem(32'h5C, 32'hFFFF_FFFC, "xori");
+        check_mem(32'h60, 32'h0000_0400, "addi 1024");
     endtask
 
     // ==================================== Main ====================================

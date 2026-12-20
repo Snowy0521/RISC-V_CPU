@@ -15,6 +15,7 @@ When a known gap is closed by a new test, change its expect to "killed" and add 
 """
 
 CPU = "rtl/cpu.v"
+ALU = "rtl/alu.v"
 
 # Forwarding unit conditions, used by the x0 and priority mutants
 EXMEM_HIT_RS1 = "(ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr))"
@@ -224,5 +225,17 @@ MUTANTS = [
                 "assign alu_a = (id_ex_opcode == OPCODE_AUIPC) ? id_ex_pc : alu_a_fwd;",
                 "assign alu_a = (id_ex_opcode == OPCODE_AUIPC) ? id_ex_pc_plus4 : alu_a_fwd;")],
         expect="killed", killer="[FAIL] mem[0x3c] auipc",
+    ),
+    dict(
+        id="m24_sra_unsigned",
+        desc="ALU: SRA computes SRL (arithmetic shift becomes logical)",
+        edits=[(ALU, "result = $signed(a) >>> b[4:0];", "result = a >>> b[4:0];")],
+        expect="killed", killer="[FAIL] mem[0x48] sra",
+    ),
+    dict(
+        id="m25_addi_as_sub",
+        desc="ALU control: ADDI with imm[11:5] = 0100000 decodes as SUB",
+        edits=[(CPU, " && (id_ex_opcode == OPCODE_R_TYPE)", "")],
+        expect="killed", killer="[FAIL] mem[0x60] addi 1024",
     ),
 ]

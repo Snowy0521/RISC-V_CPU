@@ -89,8 +89,8 @@ Both are now covered in `dv/tb/tb_cpu.v` (Test 7 `x14`, Test 11).
 
 The design implements an integer subset of RV32I:
 
-- **Not implemented**: shifts (`SLL`/`SRL`/`SRA` and immediate forms), `XOR`/`XORI` (funct3 `100` decodes as NOR), `SLTU`/`SLTIU`, `BLTU`/`BGEU`, byte/halfword loads and stores, `FENCE`, `ECALL`/`EBREAK`, CSRs, exceptions and interrupts. There is no illegal-instruction detection: unsupported ALU encodings silently compute AND and write back.
-- **Incorrect semantics**: `SLT`/`SLTI` compare unsigned; `BLT`/`BGE` use the sign bit of the subtraction, which is wrong on signed overflow; `ADDI` with immediate bits [11:5] = `0100000` (e.g. `addi x1, x0, 1024`) is decoded as `SUB`.
+- **Not implemented**: `SLTU`/`SLTIU`, `BLTU`/`BGEU`, byte/halfword loads and stores, `FENCE`, `ECALL`/`EBREAK`, CSRs, exceptions and interrupts. There is no illegal-instruction detection: unsupported ALU encodings silently compute AND and write back.
+- **Incorrect semantics**: `SLT`/`SLTI` compare unsigned; `BLT`/`BGE` use the sign bit of the subtraction, which is wrong on signed overflow.
 - **Performance**: branches resolve in MEM (3-cycle penalty); the load-use check also compares the `rs2` field of I-type instructions, causing some unnecessary stalls.
 
 ## Roadmap
