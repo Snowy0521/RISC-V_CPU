@@ -265,6 +265,11 @@ module cpu(
                     reg_write_enable = 1'b1; // Enable register write
                     alu_op = 2'b00; // ADD operation (to pass immediate)
                 end
+                OPCODE_AUIPC: begin // AUIPC instruction
+                    alu_src = 1'b1; // Immediate
+                    reg_write_enable = 1'b1; // Enable register write
+                    alu_op = 2'b00; // ADD operation (to add immediate to PC)
+                end
                 default: begin
                 end
             endcase
@@ -346,7 +351,7 @@ module cpu(
                    ((id_ex_rd_addr == rs1_addr) || (id_ex_rd_addr == rs2_addr)) && (id_ex_rd_addr != 0);
 
     // ==================================== EX Stage ====================================
-    assign alu_a = alu_a_fwd; // After forwarding
+    assign alu_a = (id_ex_opcode == OPCODE_AUIPC) ? id_ex_pc : alu_a_fwd; // AUIPC own PC, otherwise forwarded rs1
     assign alu_b = id_ex_alu_src ? id_ex_imm : alu_b_fwd; // After forwarding
 
     logic [3:0]  alu_control; // ALU control signal

@@ -86,6 +86,13 @@ module tb_cpu;
         return {i[19:0], rd, 7'b0110111};
     endfunction
 
+    // auipc rd, imm
+    function automatic logic [31:0] AUIPC(input logic [4:0] rd, input int imm);
+        logic [31:0] i;
+        i = imm;
+        return {i[19:0], rd, 7'b0010111};
+    endfunction
+
     // ==================================== Helpers ====================================
     int n_inst = 0; // Number of instructions emitted so far
 
@@ -157,6 +164,7 @@ module tb_cpu;
     // ================================ Performance Counters ================================
     // The program ends with `jal x0, 0` at halt_pc; it is done once that jump reaches WB
     logic [31:0] halt_pc;
+    logic [31:0] auipc_pc; // Address of the Test 18 AUIPC, for its result check
     logic [31:0] jalr_pc; // Address of the Test 12 JALR, for its return address check
     logic        halted = 0;
     int          retired = 0; // Instructions that reached WB, excluding the halt jump
@@ -311,6 +319,11 @@ module tb_cpu;
         emit(LUI(11, 32'h12358));     // x11 = 0x12358000, imm[7:3] = 01011, so bits [19:15] = 01011 = x11, must not read x11 as rs1
         emit(SW(11, 'h38, 0));        // mem[0x38] = x11 = 0x12358000
 
+        // Test 18: AUIPC instruction
+        auipc_pc = n_inst * 4;
+        emit(AUIPC(11, 'h12345));     // x11 = auipc_pc + 0x12345000
+        emit(SW(11, 'h3C, 0));        // mem[0x3C] = x11 = auipc_pc + 0x12345000
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -380,6 +393,8 @@ module tb_cpu;
         check_mem(32'h34, 32'h4, "forwarding priority rs2");
         // Test 17
         check_mem(32'h38, 32'h12358000, "lui");
+        // Test 18
+        check_mem(32'h3C, auipc_pc + 32'h12345000, "auipc");
     endtask
 
     // ==================================== Main ====================================

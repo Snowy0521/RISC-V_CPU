@@ -217,4 +217,12 @@ MUTANTS = [
                 "assign rs1_addr = if_id_instruction[19:15];")],
         expect="killed", killer="[FAIL] mem[0x38] lui",
     ),
+    dict(
+        id="m23_auipc_pc_plus4",
+        desc="AUIPC adds PC+4 instead of its own PC",
+        edits=[(CPU,
+                "assign alu_a = (id_ex_opcode == OPCODE_AUIPC) ? id_ex_pc : alu_a_fwd;",
+                "assign alu_a = (id_ex_opcode == OPCODE_AUIPC) ? id_ex_pc_plus4 : alu_a_fwd;")],
+        expect="killed", killer="[FAIL] mem[0x3c] auipc",
+    ),
 ]
