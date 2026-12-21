@@ -22,15 +22,20 @@ module memory(
         end
     end
 
-    // Initialize memory to zero
+    // Zero the memory, then load a program image if one is given with +firmware=<file>.
+    // Both instances (instruction and data memory) load it: the data memory needs the
+    // constants in .rodata/.data. Without the plusarg nothing is loaded (tb_cpu writes
+    // its own program), so the directed tests do not need a compiled image.
+    string firmware;
     initial begin
         // Initialize all memory to zero first
         for (integer i = 0; i < 2048; i = i + 1) begin
             mem[i] = 32'h00000000;
         end
 
-        // Try to load from file, but don't fail if file doesn't exist
-        $readmemh("bin/firmware.img", mem); // Load memory from a file
+        // Load firmware into memory if specified via plusargs
+        if ($value$plusargs("firmware=%s", firmware))
+            $readmemh(firmware, mem);
     end
 
     // Handle unused address bits (word-aligned memory access)

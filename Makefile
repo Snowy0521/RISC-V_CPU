@@ -1,7 +1,8 @@
 # Build, simulate and test the 5-stage pipelined RV32I core.
 #
-# All generated files go under BUILD_DIR. Simulations run with BUILD_DIR as the working
-# directory, so the RTL's relative $readmemh("bin/firmware.img") and the VCD land there too.
+# All generated files go under BUILD_DIR, and simulations run there, so VCDs land there too.
+# A program image is loaded only with +firmware=<file>: the directed tests (make test) write
+# their own programs and do not need the RISC-V toolchain.
 
 BUILD_DIR = build
 
@@ -65,11 +66,10 @@ test-alu:
 test-regfile:
 	$(call run_tb,tb_register_file,rtl/register_file.v)
 
-# The memory model loads bin/firmware.img at time 0, so the image must exist
-test-memory: $(IMG)
+test-memory:
 	$(call run_tb,tb_memory,rtl/memory.v)
 
-test-cpu: $(IMG)
+test-cpu:
 	$(call run_tb,tb_cpu,$(RTL))
 
 # Mutation testing: each mutant in dv/mutation/mutants.py must be killed by its intended
@@ -79,12 +79,13 @@ mutate:
 
 # ------------------------------------------------------- Firmware on Verilator
 $(SIM): $(RTL) $(VERILATOR_TOP)
+	@mkdir -p $(BUILD_DIR)
 	verilator -Wall --cc --exe --trace --trace-structs -O2 --top-module cpu \
 		--Mdir $(BUILD_DIR)/verilator $(VERILATOR_TOP) $(RTL)
 	$(MAKE) -C $(BUILD_DIR)/verilator -f Vcpu.mk
 
 $(WAVE): $(SIM) $(IMG)
-	cd $(BUILD_DIR) && verilator/Vcpu
+	cd $(BUILD_DIR) && verilator/Vcpu +firmware=bin/firmware.img
 
 sim: $(WAVE)
 
