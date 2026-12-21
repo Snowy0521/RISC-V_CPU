@@ -29,6 +29,7 @@ module cpu(
 
     // ID/EX Pipeline Register
     logic [31:0] id_ex_pc;
+    logic [31:0] id_ex_instruction;
     logic [31:0] id_ex_rs1_data;
     logic [31:0] id_ex_rs2_data;
     logic [31:0] id_ex_imm;
@@ -54,6 +55,7 @@ module cpu(
     logic [31:0] ex_mem_alu_result;
     logic [31:0] ex_mem_rs2_data; // For store instruction
     logic [31:0] ex_mem_pc_plus4;
+    logic [31:0] ex_mem_instruction;
     logic        ex_mem_valid;
 
     logic        ex_mem_zero;
@@ -74,6 +76,12 @@ module cpu(
     logic [4:0]  mem_wb_rd_addr;
     logic        mem_wb_reg_write_enable;
     logic [31:0] mem_wb_pc_plus4;
+    // Retirement trace only: read by the testbench, not by the pipeline
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [31:0] mem_wb_instruction;
+    logic [31:0] mem_wb_rs2_data;          // store data
+    logic        mem_wb_mem_write_enable;  // the retiring instruction is a store
+    /* verilator lint_on UNUSEDSIGNAL */
     logic        mem_wb_valid;
 
     // ==================================== IF Stage ====================================
@@ -294,6 +302,7 @@ module cpu(
     always_ff @(posedge clk) begin
         if (reset) begin
             id_ex_pc <= 32'b0;
+            id_ex_instruction <= 32'b0;
             id_ex_rs1_data <= 32'b0;
             id_ex_rs2_data <= 32'b0;
             id_ex_imm <= 32'b0;
@@ -325,6 +334,7 @@ module cpu(
             id_ex_reg_write_enable <= 1'b0;
         end else begin
             id_ex_pc <= if_id_pc;
+            id_ex_instruction <= if_id_instruction;
             id_ex_rs1_data <= rs1_data;
             id_ex_rs2_data <= rs2_data;
             id_ex_imm <= imm;
@@ -409,6 +419,7 @@ module cpu(
             ex_mem_zero <= 1'b0;
             ex_mem_rd_addr <= 5'b0;
             ex_mem_pc_plus4 <= 32'b0;
+            ex_mem_instruction <= 32'b0;
 
             ex_mem_valid <= 1'b0;
             ex_mem_branch <= 1'b0;
@@ -431,6 +442,7 @@ module cpu(
             ex_mem_zero <= alu_zero;
             ex_mem_rd_addr <= id_ex_rd_addr;
             ex_mem_pc_plus4 <= id_ex_pc_plus4;
+            ex_mem_instruction <= id_ex_instruction;
 
             ex_mem_valid <= id_ex_valid;
             ex_mem_branch <= id_ex_branch;
@@ -511,6 +523,9 @@ module cpu(
             mem_wb_rd_addr <= 5'b0;
             mem_wb_reg_write_enable <= 1'b0;
             mem_wb_pc_plus4 <= 32'b0;
+            mem_wb_instruction <= 32'b0;
+            mem_wb_rs2_data <= 32'b0;
+            mem_wb_mem_write_enable <= 1'b0;
             mem_wb_valid <= 1'b0;
         end else begin
             mem_wb_alu_result <= ex_mem_alu_result;
@@ -520,6 +535,9 @@ module cpu(
             mem_wb_rd_addr <= ex_mem_rd_addr;
             mem_wb_reg_write_enable <= ex_mem_reg_write_enable;
             mem_wb_pc_plus4 <= ex_mem_pc_plus4;
+            mem_wb_instruction <= ex_mem_instruction;
+            mem_wb_rs2_data <= ex_mem_rs2_data;
+            mem_wb_mem_write_enable <= ex_mem_mem_write_enable;
             mem_wb_valid <= ex_mem_valid;
         end
     end
