@@ -29,7 +29,7 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu mutate sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw sim wave view-asm clean help
 
 all: test sim
 
@@ -77,6 +77,13 @@ test-cpu:
 mutate:
 	python3 dv/mutation/run_mutants.py $(MUTANTS)
 
+# --------------------------------------------------------- Firmware on Icarus
+# Run the compiled program (sw/) until it writes tohost; PLUSARGS="+vcd +max_cycles=N" optional
+run-fw: $(IMG)
+	@mkdir -p $(BUILD_DIR)
+	iverilog -g2012 -o $(BUILD_DIR)/tb_firmware.vvp $(RTL) $(TB_DIR)/tb_firmware.v
+	cd $(BUILD_DIR) && vvp tb_firmware.vvp +firmware=bin/firmware.img $(PLUSARGS)
+
 # ------------------------------------------------------- Firmware on Verilator
 $(SIM): $(RTL) $(VERILATOR_TOP)
 	@mkdir -p $(BUILD_DIR)
@@ -101,6 +108,7 @@ help:
 	@echo "make test-cpu       full-core testbench; PLUSARGS=\"+events +trace +vcd\" for hazard log / trace / waveform"
 	@echo "make test-alu | test-regfile | test-memory"
 	@echo "make mutate         mutation testing: check that the tests catch each bug in dv/mutation/mutants.py"
+	@echo "make run-fw         build firmware (sw/) and run it on Icarus until it writes tohost: PASS/FAIL"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE)"
 	@echo "make wave           open $(WAVE) in GTKWave"
 	@echo "make view-asm       show the firmware disassembly"
