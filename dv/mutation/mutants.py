@@ -250,4 +250,34 @@ MUTANTS = [
         edits=[(CPU, "3'b100, 3'b101: alu_control = 4'b0111;", "3'b100, 3'b101: alu_control = 4'b0110;")],
         expect="killed", killer="[FAIL] mem[0x64] blt taken",
     ),
+    dict(
+        id="m28_blt_always",
+        desc="branch: BLT is always taken",
+        edits=[(CPU, "3'b100: branch_condition_met = ex_mem_alu_result[0];", "3'b100: branch_condition_met = 1'b1;")],
+        expect="killed", killer="[FAIL] mem[0x88] blt equal not taken",
+    ),
+    dict(
+        id="m29_bge_never",
+        desc="branch: BGE is never taken",
+        edits=[(CPU, "3'b101: branch_condition_met = ~ex_mem_alu_result[0];", "3'b101: branch_condition_met = 1'b0;")],
+        expect="killed", killer="[FAIL] mem[0x8c] bge equal taken",
+    ),
+    dict(
+        id="m30_slt_le",
+        desc="ALU: SLT computes <= instead of <",
+        edits=[(ALU, "$signed(a) < $signed(b)", "$signed(a) <= $signed(b)")],
+        expect="killed", killer="[FAIL] mem[0x88] blt equal not taken",
+    ),
+    dict(
+        id="m31_sltu_le",
+        desc="ALU: SLTU computes <= instead of <",
+        edits=[(ALU, "ALU_SLTU: result = (a < b)", "ALU_SLTU: result = (a <= b)")],
+        expect="killed", killer="[FAIL] mem[0x98] bgeu equal taken",
+    ),
+    dict(
+        id="m32_bltu_signed",
+        desc="ALU control: BLTU/BGEU use the signed compare (SLT) instead of SLTU",
+        edits=[(CPU, "3'b110, 3'b111: alu_control = 4'b0101;", "3'b110, 3'b111: alu_control = 4'b0111;")],
+        expect="killed", killer="[FAIL] mem[0x6c] bltu not taken",
+    ),
 ]

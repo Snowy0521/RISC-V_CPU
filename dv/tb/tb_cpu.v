@@ -409,7 +409,7 @@ module tb_cpu;
         emit(ADDI(29, 0, 1024));      // imm[11:5] = 0100000 must not decode as SUB
         emit(SW(29, 'h60, 0));        // mem[0x60] = 0x00000400
 
-        // Test 20: signed vs unsigned compares
+        // Test 20a: signed vs unsigned compares
         // Operands: x1 = 1, x11 = 0x80000000, x12 = -5 (0xFFFFFFFB: smallest signed, largest unsigned)
         // Each branch jumps over a store of x29 = 1: memory stays 0 if taken, becomes 1 if not taken
         emit(ADDI(29, 0, 1));         // marker for the not-taken stores
@@ -431,6 +431,19 @@ module tb_cpu;
         emit(SW(29, 'h80, 0));        // mem[0x80] = x29
         emit(SLTIU(29, 12, -1));      // imm sign-extends to 0xFFFFFFFF: (0xFFFFFFFB < 0xFFFFFFFF) = 1
         emit(SW(29, 'h84, 0));        // mem[0x84] = x29
+
+        // Test 20b: the other direction, and equal operands (a < b vs a <= b)
+        emit(ADDI(29, 0, 1));         // marker again: the slt group above overwrote x29
+        emit(BLT(1, 1, 8));           // 1 < 1: not taken
+        emit(SW(29, 'h88, 0));        // mem[0x88] = 1 only if not taken
+        emit(BGE(1, 1, 8));           // 1 >= 1: taken
+        emit(SW(29, 'h8C, 0));        // mem[0x8C] = 1 only if not taken
+        emit(BLTU(1, 12, 8));         // 1 < 0xFFFFFFFB unsigned: taken
+        emit(SW(29, 'h90, 0));        // mem[0x90] = 1 only if not taken
+        emit(BGEU(1, 12, 8));         // 1 >= 0xFFFFFFFB unsigned: not taken
+        emit(SW(29, 'h94, 0));        // mem[0x94] = 1 only if not taken
+        emit(BGEU(1, 1, 8));          // 1 >= 1 unsigned: taken
+        emit(SW(29, 'h98, 0));        // mem[0x98] = 1 only if not taken
 
         // Halt: jump to self
         halt_pc = n_inst * 4;
@@ -513,7 +526,7 @@ module tb_cpu;
         check_mem(32'h58, 32'hF800_0000, "srai");
         check_mem(32'h5C, 32'hFFFF_FFFC, "xori");
         check_mem(32'h60, 32'h0000_0400, "addi 1024");
-        // Test 20
+        // Test 20a
         check_mem(32'h64, 32'h0, "blt taken");
         check_mem(32'h68, 32'h1, "bge not taken");
         check_mem(32'h6C, 32'h1, "bltu not taken");
@@ -523,6 +536,12 @@ module tb_cpu;
         check_mem(32'h7C, 32'h0, "sltu");
         check_mem(32'h80, 32'h1, "slti");
         check_mem(32'h84, 32'h1, "sltiu");
+        // Test 20b
+        check_mem(32'h88, 32'h1, "blt equal not taken");
+        check_mem(32'h8C, 32'h0, "bge equal taken");
+        check_mem(32'h90, 32'h0, "bltu taken");
+        check_mem(32'h94, 32'h1, "bgeu not taken");
+        check_mem(32'h98, 32'h0, "bgeu equal taken");
     endtask
 
     // ==================================== Main ====================================
