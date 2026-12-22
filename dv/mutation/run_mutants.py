@@ -16,6 +16,7 @@ Usage: python3 dv/mutation/run_mutants.py [-j N] [mutant_id ...]
 
 import argparse
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,7 +26,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # keep dv/mutation/ free of __pycache__
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mutants import MUTANTS  # noqa: E402
+from mutants import KIND_REQUIRED_AFTER, KINDS, MUTANTS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / "build" / "mutation"
@@ -52,6 +53,11 @@ def check_list(mutants):
             errors.append(f"{m['id']}: a killed mutant needs a killer (else accidental kills go unnoticed)")
         if m["expect"] == "survives" and not m.get("note"):
             errors.append(f"{m['id']}: a surviving mutant needs a note saying why")
+        if "kind" in m and m["kind"] not in KINDS:
+            errors.append(f"{m['id']}: unknown kind {m['kind']!r}; one of {', '.join(KINDS)}")
+        num = re.match(r"m(\d+)", m["id"])  # m21a -> 21
+        if num and int(num.group(1)) > KIND_REQUIRED_AFTER and "kind" not in m:
+            errors.append(f"{m['id']}: new mutants need a kind (see KINDS and the checklist in mutants.py)")
         for rel, _, _ in m["edits"]:
             if not rel.startswith("rtl/"):
                 errors.append(f"{m['id']}: edits {rel}; mutants may only change rtl/")

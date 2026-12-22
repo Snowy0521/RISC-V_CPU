@@ -10,9 +10,41 @@ Fields:
   killer  for killed mutants: text that must appear in the test output, so that the mutant
           is caught by the check written for it, not by accident
   note    for surviving mutants: why it is allowed to survive
+  kind    bug category from KINDS below; required for new mutants (number > KIND_REQUIRED_AFTER)
 
 When a known gap is closed by a new test, change its expect to "killed" and add a killer.
+
+Checklist for a new instruction or condition: go through every kind in KINDS, and for each one
+either add a mutant or say why it does not apply. Mutants picked only from "the mistake I just
+made" miss the mistakes nobody made yet (DA2 r9 §3). Each kind also says what the test needs,
+because a test that never creates that situation cannot kill the mutant.
+
+Expected values come from the spec, worked out by hand, never from RTL output: a test and a
+design that share one wrong idea pass together (AUIPC PC+4 in both, r9).
 """
+
+# kind: (what the bug looks like, what the test must do to kill it)
+KINDS = {
+    "stuck":    ("a condition stuck at 0 or 1: branch always/never taken, write enable always 0",
+                 "exercise both outcomes (taken and not taken, write and no write)"),
+    "boundary": ("an off-by-one compare or range: < written as <=, shift amount 0 or 31",
+                 "use equal operands and the extreme values"),
+    "sign":     ("signed/unsigned mixed up: $signed missing or extra, SLT vs SLTU, LB vs LBU",
+                 "use operands whose top bit is 1; with top bit 0 both readings agree"),
+    "operand":  ("the wrong operand: a/b swapped, A = rs1/PC/0 mixed up, PC instead of PC + 4",
+                 "make the right and wrong operand differ (e.g. a register that is not 0)"),
+    "decode":   ("an opcode/funct3/funct7 condition missing or extra: ADDI decoded as SUB",
+                 "use an encoding where the extra or missing bit is set (addi 1024 has imm[11:5] = 0100000)"),
+    "priority": ("two sources both active and the wrong one wins: forwarding EX/MEM vs MEM/WB, branch vs jump",
+                 "make both sources active in the same cycle with different values, and do not let a "
+                 "later instruction hide the result (NOPs in Test 16)"),
+    "lane":     ("the wrong byte lane or address bits: wstrb not shifted, wrong byte selected",
+                 "use addr[1:0] != 0 and a non-zero background (0xDEADBEEF) around the written bytes"),
+    "pipeline": ("a missing stall, flush, bubble or forwarding path",
+                 "build the hazard: the dependent instruction right after the producer"),
+}
+
+KIND_REQUIRED_AFTER = 38  # m1..m38 predate the kind field; add kind when touching them
 
 CPU = "rtl/cpu.v"
 ALU = "rtl/alu.v"
