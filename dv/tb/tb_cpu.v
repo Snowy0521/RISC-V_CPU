@@ -44,19 +44,27 @@ module tb_cpu;
 
     function automatic logic [31:0] NOP(); return ADDI(0, 0, 0); endfunction
 
-    // lw rd, offset(rs1)
-    function automatic logic [31:0] LW(input logic [4:0] rd, input int offset, input logic [4:0] rs1);
+    // Loads differ only in funct3: rd = mem[rs1 + offset]
+    function automatic logic [31:0] load(input logic [2:0] funct3, input logic [4:0] rd, input int offset, input logic [4:0] rs1);
         logic [31:0] i;
         i = offset;
-        return {i[11:0], rs1, 3'b010, rd, 7'b0000011};
+        return {i[11:0], rs1, funct3, rd, 7'b0000011};
     endfunction
+    function automatic logic [31:0] LB (input logic [4:0] rd, input int offset, input logic [4:0] rs1); return load(3'b000, rd, offset, rs1); endfunction
+    function automatic logic [31:0] LH (input logic [4:0] rd, input int offset, input logic [4:0] rs1); return load(3'b001, rd, offset, rs1); endfunction
+    function automatic logic [31:0] LW (input logic [4:0] rd, input int offset, input logic [4:0] rs1); return load(3'b010, rd, offset, rs1); endfunction
+    function automatic logic [31:0] LBU(input logic [4:0] rd, input int offset, input logic [4:0] rs1); return load(3'b100, rd, offset, rs1); endfunction
+    function automatic logic [31:0] LHU(input logic [4:0] rd, input int offset, input logic [4:0] rs1); return load(3'b101, rd, offset, rs1); endfunction
 
-    // sw rs2, offset(rs1)
-    function automatic logic [31:0] SW(input logic [4:0] rs2, input int offset, input logic [4:0] rs1);
+    // Stores differ only in funct3: mem[rs1 + offset] = rs2
+    function automatic logic [31:0] store(input logic [2:0] funct3, input logic [4:0] rs2, input int offset, input logic [4:0] rs1);
         logic [31:0] i;
         i = offset;
-        return {i[11:5], rs2, rs1, 3'b010, i[4:0], 7'b0100011};
+        return {i[11:5], rs2, rs1, funct3, i[4:0], 7'b0100011};
     endfunction
+    function automatic logic [31:0] SB(input logic [4:0] rs2, input int offset, input logic [4:0] rs1); return store(3'b000, rs2, offset, rs1); endfunction
+    function automatic logic [31:0] SH(input logic [4:0] rs2, input int offset, input logic [4:0] rs1); return store(3'b001, rs2, offset, rs1); endfunction
+    function automatic logic [31:0] SW(input logic [4:0] rs2, input int offset, input logic [4:0] rs1); return store(3'b010, rs2, offset, rs1); endfunction
 
     // beq rs1, rs2, offset (offset in bytes, relative to this instruction)
     function automatic logic [31:0] BEQ(input logic [4:0] rs1, rs2, input int offset);
@@ -445,6 +453,27 @@ module tb_cpu;
         emit(BGEU(1, 1, 8));          // 1 >= 1 unsigned: taken
         emit(SW(29, 'h98, 0));        // mem[0x98] = 1 only if not taken
 
+        // Test 21: byte/halfword loads and stores
+        // mem[0xA0] = 0x80FF_7F01: byte 3 = 0x80 and halfword 2 = 0x80FF have the sign bit set,
+        // byte 1 = 0x7F and halfword 0 = 0x7F01 do not. Every addr[1:0] is used once.
+        // Each load is followed by a store of x29: load-use stall, then MEM/WB forwarding of the extended value
+        emit(LB(29, 'hA3, 0));        // byte 3, sign 1
+        emit(SW(29, 'hA4, 0));        // mem[0xA4] = 0xFFFFFF80
+        emit(LBU(29, 'hA3, 0));       // same byte, zero-extended
+        emit(SW(29, 'hA8, 0));        // mem[0xA8] = 0x00000080
+        emit(LB(29, 'hA1, 0));        // byte 1, sign 0
+        emit(SW(29, 'hAC, 0));        // mem[0xAC] = 0x0000007F
+        emit(LH(29, 'hA2, 0));        // halfword at byte 2, sign 1
+        emit(SW(29, 'hB0, 0));        // mem[0xB0] = 0xFFFF80FF
+        emit(LHU(29, 'hA0, 0));       // halfword at byte 0, zero-extended
+        emit(SW(29, 'hB4, 0));        // mem[0xB4] = 0x00007F01
+        // Stores over a 0xDEAD_BEEF background: the bytes outside wstrb must keep their old value,
+        // which a zero background could not show. addr[1:0] != 0 so a missing shift is visible.
+        emit(LUI(11, 'h1234B));       // x11 = 0x1234B000
+        emit(ADDI(11, 11, -1075));    // x11 = 0x1234ABCD (-1075 = 0xBCD - 0x1000)
+        emit(SB(11, 'hC1, 0));        // byte 1 of mem[0xC0] = 0xCD
+        emit(SH(11, 'hC6, 0));        // bytes 3:2 of mem[0xC4] = 0xABCD
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -455,6 +484,9 @@ module tb_cpu;
         uut.data_memory.mem[3] = 32'h8;
         uut.data_memory.mem[8]  = 32'hDEAD_BEEF; // Test 14 must overwrite both with 0
         uut.data_memory.mem[11] = 32'hDEAD_BEEF;
+        uut.data_memory.mem['hA0/4] = 32'h80FF_7F01; // Test 21 load source
+        uut.data_memory.mem['hC0/4] = 32'hDEAD_BEEF; // Test 21 store backgrounds
+        uut.data_memory.mem['hC4/4] = 32'hDEAD_BEEF;
     endtask
 
     task automatic check_results();
@@ -542,6 +574,14 @@ module tb_cpu;
         check_mem(32'h90, 32'h0, "bltu taken");
         check_mem(32'h94, 32'h1, "bgeu not taken");
         check_mem(32'h98, 32'h0, "bgeu equal taken");
+        // Test 21
+        check_mem(32'hA4, 32'hFFFF_FF80, "lb sign 1");
+        check_mem(32'hA8, 32'h0000_0080, "lbu");
+        check_mem(32'hAC, 32'h0000_007F, "lb sign 0");
+        check_mem(32'hB0, 32'hFFFF_80FF, "lh sign 1");
+        check_mem(32'hB4, 32'h0000_7F01, "lhu");
+        check_mem(32'hC0, 32'hDEAD_CDEF, "sb byte 1");
+        check_mem(32'hC4, 32'hABCD_BEEF, "sh bytes 3:2");
     endtask
 
     // ==================================== Main ====================================

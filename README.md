@@ -64,7 +64,7 @@ vsim -c tb_cpu -do "run -all; quit -f"
 Correctness is verified with **directed, self-checking Verilog testbenches** (`dv/tb/`). The full-core testbench builds its program with instruction encoder functions, runs it until a halt jump retires, and checks register and memory state against expected values. Coverage includes:
 
 - The implemented ALU/ALU-immediate operations (`ADD`/`SUB`/`AND`/`OR`, immediate forms), including 12-bit immediate sign extension at 2047 / -2048
-- Loads and stores
+- Word, byte and halfword loads and stores: sign vs zero extension, every byte offset, and partial stores that must leave the other bytes of the word unchanged
 - Branch taken/not-taken, `JAL` and `JALR` (including clearing bit 0 of the `JALR` target), with checks that the instructions after a taken branch/jump are not executed and that every retired PC is 4-byte aligned
 - Pipeline hazards: EX/MEM forwarding (including `JALR`'s `rs1`), MEM/WB forwarding, load-use stalling, store-data forwarding, branch/jump flush, a taken branch overriding a wrong-path `JALR`
 - `x0`: writes are discarded and never forwarded
@@ -89,7 +89,7 @@ Both are now covered in `dv/tb/tb_cpu.v` (Test 7 `x14`, Test 11).
 
 The design implements an integer subset of RV32I:
 
-- **Not implemented**: byte/halfword loads and stores, `FENCE`, `ECALL`/`EBREAK`, CSRs, exceptions and interrupts. There is no illegal-instruction detection: unsupported ALU encodings silently compute AND and write back.
+- **Not implemented**: misaligned loads/stores (e.g. `lw` at an address that is not a multiple of 4; no trap, the result is undefined), `FENCE`, `ECALL`/`EBREAK`, CSRs, exceptions and interrupts. There is no illegal-instruction detection: unsupported ALU encodings silently compute AND and write back.
 - **Performance**: branches resolve in MEM (3-cycle penalty); the load-use check also compares the `rs2` field of I-type instructions, causing some unnecessary stalls.
 
 ## Roadmap

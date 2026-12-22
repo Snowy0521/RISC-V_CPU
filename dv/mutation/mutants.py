@@ -280,4 +280,23 @@ MUTANTS = [
         edits=[(CPU, "3'b110, 3'b111: alu_control = 4'b0101;", "3'b110, 3'b111: alu_control = 4'b0111;")],
         expect="killed", killer="[FAIL] mem[0x6c] bltu not taken",
     ),
+    dict(
+        id="m33_lb_zero_extend",
+        desc="MEM: LB zero-extends instead of sign-extending",
+        edits=[(CPU, "load_data = {{24{load_shifted[7]}},  load_shifted[7:0]};  // LB",
+                     "load_data = {24'b0, load_shifted[7:0]};  // LB")],
+        expect="killed", killer="[FAIL] mem[0xa4] lb sign 1",
+    ),
+    dict(
+        id="m34_sb_no_shift",
+        desc="MEM: SB wstrb ignores addr[1:0] and always writes byte 0",
+        edits=[(CPU, "store_wstrb = 4'b0001 << ex_mem_alu_result[1:0];", "store_wstrb = 4'b0001;")],
+        expect="killed", killer="[FAIL] mem[0xc0] sb byte 1",
+    ),
+    dict(
+        id="m35_sh_no_shift",
+        desc="MEM: SH wstrb ignores addr[1:0] and always writes bytes 1:0",
+        edits=[(CPU, "store_wstrb = 4'b0011 << ex_mem_alu_result[1:0];", "store_wstrb = 4'b0011;")],
+        expect="killed", killer="[FAIL] mem[0xc4] sh bytes 3:2",
+    ),
 ]
