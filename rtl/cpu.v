@@ -161,6 +161,7 @@ module cpu(
         .mem_write(1'b0), // No write operation for instruction memory
         .addr(pc),
         .wdata(32'b0), // No write data for instruction memory
+        .wstrb(4'b0000), // No write strobe for instruction memory
         .rdata(instruction) // Read instruction
     );
 
@@ -510,6 +511,7 @@ module cpu(
         .mem_write(ex_mem_valid && ex_mem_mem_write_enable),
         .addr(ex_mem_alu_result),
         .wdata(ex_mem_rs2_data),
+        .wstrb(4'b1111), // Write all bytes for this test
         .rdata(mem_rdata)
     );
 

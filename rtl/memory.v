@@ -4,6 +4,7 @@ module memory(
     input mem_write, // write enable
     input [31:0] addr, // address for read/write
     input [31:0] wdata, // data to write
+    input [3:0] wstrb, // write strobe (which bytes to write)
     output[31:0] rdata // data to read
 );
     reg [31:0] mem [0:2047]; // 8KB memory (2048 words of 32 bits each)
@@ -18,7 +19,11 @@ module memory(
     // Plain always here: the initial block below also drives mem, which always_ff forbids
     always @(posedge clk) begin
         if (mem_write) begin
-            mem[addr[12:2]] <= wdata;
+            for (integer i = 0; i < 4; i = i + 1) begin
+                if (wstrb[i]) begin
+                    mem[addr[12:2]][i*8 +: 8] <= wdata[i*8 +: 8]; // byte i: bits [8i+7:8i]
+                end
+            end
         end
     end
 
