@@ -25,7 +25,6 @@ module tb_alu;
     localparam ALU_ADD = 4'b0010;
     localparam ALU_SUB = 4'b0110;
     localparam ALU_SLT = 4'b0111;
-    localparam ALU_NOR = 4'b1100;
 
     // Stimulus block
     initial begin
@@ -112,23 +111,7 @@ module tb_alu;
             $display(" Test Passed");
         end
 
-        // Test Case 6: NOR operation
-        $display("\n[TEST] NOR operation");
-        a = 32'h00000001;
-        b = 32'h00000002;
-        alu_control = ALU_NOR;
-        #1; // wait for signal propagation
-        $display(" Input A: 32'h%h, Input B: 32'h%h, ALU Control: 4'b%b", a, b, alu_control);
-        $display (" Expected Result: 32'h%h", ~(a | b));
-        $display (" Actual Result: 32'h%h", result);
-        if (result !== ~(a | b)) begin
-            $display(" Test Failed: Result mismatch");
-            errors = errors + 1;
-        end else begin
-            $display(" Test Passed");
-        end
-
-        // Test Case 7: Zero flag
+        // Test Case 6: Zero flag
         $display("\n[TEST] Zero flag");
         a = 32'h00000002;
         b = 32'hfffffffe;

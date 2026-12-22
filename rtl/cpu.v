@@ -395,10 +395,10 @@ module cpu(
                     3'b011: alu_control = 4'b0101; // SLTU
                     3'b100: alu_control = 4'b0011; // XOR
                     3'b101: alu_control = (id_ex_funct7 == 7'b0100000) ? 4'b1010 : 4'b1001; // SRL/SRA
-                    default: alu_control = 4'b0000; // Default case
+                    default: alu_control = 4'b0000; // Unreachable: all 8 funct3 values are listed
                 endcase
             end
-            default: alu_control = 4'b0000; // Default case
+            default: alu_control = 4'b0000; // Unreachable: the decoder never sets alu_op = 2'b11
         endcase
     end
 

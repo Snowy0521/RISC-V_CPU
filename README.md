@@ -89,7 +89,7 @@ Both are now covered in `dv/tb/tb_cpu.v` (Test 7 `x14`, Test 11).
 
 The design implements an integer subset of RV32I:
 
-- **Not implemented**: misaligned loads/stores (e.g. `lw` at an address that is not a multiple of 4; no trap, the result is undefined), `FENCE`, `ECALL`/`EBREAK`, CSRs, exceptions and interrupts. There is no illegal-instruction detection: unsupported ALU encodings silently compute AND and write back.
+- **Not implemented**: misaligned loads/stores (e.g. `lw` at an address that is not a multiple of 4; no trap, the result is undefined), `FENCE`, `ECALL`/`EBREAK`, CSRs, exceptions and interrupts. There is no illegal-instruction detection: unsupported encodings silently execute as the base instruction (e.g. an M-extension `mul`, funct7 = `0000001`, runs as `add`).
 - **Performance**: branches resolve in MEM (3-cycle penalty); the load-use check also compares the `rs2` field of I-type instructions, causing some unnecessary stalls.
 
 ## Roadmap

@@ -19,8 +19,6 @@ module alu (
     parameter ALU_SLL = 4'b1000;
     parameter ALU_SRL = 4'b1001;
     parameter ALU_SRA = 4'b1010;
-    parameter ALU_NOR = 4'b1100;
-    //parameter ALU_NAND = 4'b1101; // Uncomment if NAND is needed
 
     // ALU operations
     always_comb begin
@@ -35,9 +33,8 @@ module alu (
             ALU_SLL: result = a << b[4:0]; // Shift Left Logical
             ALU_SRL: result = a >> b[4:0]; // Shift Right Logical
             ALU_SRA: result = $signed(a) >>> b[4:0]; // Shift Right Arithmetic
-            ALU_NOR: result = ~(a | b); // NOR
 
-            default: result = 32'b0; // Default case
+            default: result = 32'b0; // Unreachable: the ALU control in cpu.v only produces the codes above
         endcase
     end
 
