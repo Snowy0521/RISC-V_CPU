@@ -11,6 +11,8 @@
 // Trace format, one line per instruction that reaches WB with valid = 1:
 //   0x00000018 (0xfe010113) x2  0x00001fe0           register write (writes to x0 are not shown)
 //   0x00000024 (0x00f12623) mem 0x00001fec 0x0000000a store: address, data
+//                                                    data is only the stored bytes, as in Spike:
+//                                                    2 hex digits for sb, 4 for sh, 8 for sw
 //   0x00000014 (0x0000006f)                          neither
 module tb_firmware;
     localparam logic [31:0] TOHOST = 32'h1000; // must match sw/start.s
@@ -54,8 +56,16 @@ module tb_firmware;
                     $display("0x%h (0x%h) x%-2d 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
                              uut.mem_wb_rd_addr, uut.rd_data_wb);
                 else if (uut.mem_wb_mem_write_enable)
-                    $display("0x%h (0x%h) mem 0x%h 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
-                             uut.mem_wb_alu_result, uut.mem_wb_rs2_data);
+                    // instruction[13:12] = funct3[1:0] = store width. %h prints as many digits as the
+                    // operand is wide, so the part select also sets the digit count.
+                    case (uut.mem_wb_instruction[13:12])
+                        2'b00:   $display("0x%h (0x%h) mem 0x%h 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
+                                          uut.mem_wb_alu_result, uut.mem_wb_rs2_data[7:0]);  // sb
+                        2'b01:   $display("0x%h (0x%h) mem 0x%h 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
+                                          uut.mem_wb_alu_result, uut.mem_wb_rs2_data[15:0]); // sh
+                        default: $display("0x%h (0x%h) mem 0x%h 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
+                                          uut.mem_wb_alu_result, uut.mem_wb_rs2_data);       // sw
+                    endcase
                 else
                     $display("0x%h (0x%h)", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction);
             end
