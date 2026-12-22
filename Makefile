@@ -31,7 +31,7 @@ PLUSARGS ?=
 
 .PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw sim wave view-asm clean help
 
-all: test sim
+all: test run-fw sim
 
 # ------------------------------------------------------------------ Firmware
 $(ELF): $(FIRMWARE_SRC) $(LINKER_SCRIPT)
@@ -109,7 +109,7 @@ help:
 	@echo "make test-alu | test-regfile | test-memory"
 	@echo "make mutate         mutation testing: check that the tests catch each bug in dv/mutation/mutants.py"
 	@echo "make run-fw         build firmware (sw/) and run it on Icarus until it writes tohost: PASS/FAIL"
-	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE)"
+	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE) (waveform only, no PASS/FAIL)"
 	@echo "make wave           open $(WAVE) in GTKWave"
 	@echo "make view-asm       show the firmware disassembly"
 	@echo "make clean          remove $(BUILD_DIR)/"

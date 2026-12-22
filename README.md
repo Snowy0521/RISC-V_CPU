@@ -45,7 +45,8 @@ A from-scratch 5-stage pipelined RISC-V core in Verilog (integer subset of RV32I
 make test                               # all directed testbenches
 make test-cpu PLUSARGS="+events"        # full core, with a forward / stall / flush log
 make mutate                             # mutation testing: do the tests catch injected RTL bugs?
-make sim                                # run sw/ firmware on the Verilator model -> build/sim.vcd
+make run-fw                             # run sw/ self-checking firmware on Icarus until it writes tohost: PASS/FAIL
+make sim                                # same firmware on the Verilator model -> build/sim.vcd (waveform only, no PASS/FAIL)
 make wave                               # open the waveform in GTKWave
 ```
 
