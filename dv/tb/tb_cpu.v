@@ -238,6 +238,7 @@ module tb_cpu;
     logic [31:0] auipc_pc; // Address of the Test 18 AUIPC, for its result check
     logic [31:0] jalr_pc; // Address of the Test 12 JALR, for its return address check
     logic        halted = 0;
+    logic        pc_escaped = 0; // A PC past halt_pc retired: stop early, but still run check_results
     int          retired = 0; // Instructions that reached WB, excluding the halt jump
     // Every jump and branch in the test program goes forward, so retired PCs must strictly increase.
     // This catches a wrong jump backwards (e.g. to 0, which would silently rerun the program).
@@ -259,7 +260,7 @@ module tb_cpu;
 
     // Sample on negedge so the pipeline registers have settled after posedge
     always @(negedge clk) begin
-        if (!reset && !halted) begin
+        if (!reset && !halted && !pc_escaped) begin
             cycles++;
             if (trace) display_pipeline_state();
             if (events) display_events();
@@ -269,7 +270,15 @@ module tb_cpu;
                 // RV32I without C: every retired PC is 4-byte aligned
                 if (uut.mem_wb_pc_plus4[1:0] != 2'b00)
                     $fatal(1, "misaligned retired PC: 0x%h", uut.mem_wb_pc_plus4 - 4);
-                if (uut.mem_wb_pc_plus4 == halt_pc + 4) halted = 1;
+                // Every instruction was emitted at 0..halt_pc, so a larger PC means a wrong jump
+                // into empty memory. Not $fatal: check_results must still run and print the
+                // check written for that bug (e.g. a mutant's killer).
+                if (uut.mem_wb_pc_plus4 - 4 > halt_pc) begin
+                    $display("[FAIL] PC out of program: retired pc=0x%h > halt_pc=0x%h",
+                             uut.mem_wb_pc_plus4 - 4, halt_pc);
+                    test_failed++;
+                    pc_escaped = 1;
+                end else if (uut.mem_wb_pc_plus4 == halt_pc + 4) halted = 1;
                 else begin
                     retired++;
                     if (uut.mem_wb_pc_plus4 <= last_retired_pc_plus4)
@@ -612,8 +621,8 @@ module tb_cpu;
         @(negedge clk);
         reset = 0;
 
-        wait (halted || cycles >= MAX_CYCLES);
-        if (!halted) begin
+        wait (halted || pc_escaped || cycles >= MAX_CYCLES);
+        if (!halted && !pc_escaped) begin
             $display("[FAIL] Timeout: halt not reached after %0d cycles", MAX_CYCLES);
             test_failed++;
         end
