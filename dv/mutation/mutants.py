@@ -299,4 +299,16 @@ MUTANTS = [
         edits=[(CPU, "store_wstrb = 4'b0011 << ex_mem_alu_result[1:0];", "store_wstrb = 4'b0011;")],
         expect="killed", killer="[FAIL] mem[0xc4] sh bytes 3:2",
     ),
+    dict(
+        id="m36_jal_over_branch",
+        desc="PC select: a JAL in EX wins over a taken branch in MEM (JALR still loses)",
+        edits=[(CPU,
+                "if (branch_condition_met) begin\n"
+                "            pc_next = ex_mem_pc_branch;\n",
+                "if (jump_taken_ex && id_ex_opcode == OPCODE_JAL) begin\n"
+                "            pc_next = jump_target_ex;\n"
+                "        end else if (branch_condition_met) begin\n"
+                "            pc_next = ex_mem_pc_branch;\n")],
+        expect="killed", killer="[FAIL] mem[0xb8] branch target over jal",
+    ),
 ]

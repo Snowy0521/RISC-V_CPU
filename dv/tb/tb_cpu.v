@@ -474,6 +474,18 @@ module tb_cpu;
         emit(SB(11, 'hC1, 0));        // byte 1 of mem[0xC0] = 0xCD
         emit(SH(11, 'hC6, 0));        // bytes 3:2 of mem[0xC4] = 0xABCD
 
+        // Test 22: Taken branch in MEM wins over a wrong-path JAL in EX (Test 13 covers JALR)
+        // x29 is a scratch register, so the rd write is observed through memory.
+        // The JAL offset must not land on the branch target, or a stolen PC would go unnoticed.
+        emit(ADDI(29, 0, 0));         // x29 = 0
+        emit(BEQ(0, 0, 16));          // taken, skip next three
+        emit(JAL(29, 'h400));         // wrong path: must not redirect the PC or write x29 = PC + 4
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(SW(29, 'h9C, 0));        // branch target: mem[0x9C] = x29 = 0
+        emit(ADDI(29, 0, 1));
+        emit(SW(29, 'hB8, 0));        // mem[0xB8] = 1: the PC really reached the branch target
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -487,6 +499,7 @@ module tb_cpu;
         uut.data_memory.mem['hA0/4] = 32'h80FF_7F01; // Test 21 load source
         uut.data_memory.mem['hC0/4] = 32'hDEAD_BEEF; // Test 21 store backgrounds
         uut.data_memory.mem['hC4/4] = 32'hDEAD_BEEF;
+        uut.data_memory.mem['h9C/4] = 32'hDEAD_BEEF; // Test 22: expected 0, so the store must really happen
     endtask
 
     task automatic check_results();
@@ -582,6 +595,9 @@ module tb_cpu;
         check_mem(32'hB4, 32'h0000_7F01, "lhu");
         check_mem(32'hC0, 32'hDEAD_CDEF, "sb byte 1");
         check_mem(32'hC4, 32'hABCD_BEEF, "sh bytes 3:2");
+        // Test 22
+        check_mem(32'h9C, 32'h0, "wrong-path jal no rd write");
+        check_mem(32'hB8, 32'h1, "branch target over jal");
     endtask
 
     // ==================================== Main ====================================
