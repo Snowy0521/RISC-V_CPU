@@ -482,6 +482,8 @@ module tb_cpu;
         emit(SW(29, 'hB0, 0));        // mem[0xB0] = 0xFFFF80FF
         emit(LHU(29, 'hA0, 0));       // halfword at byte 0, zero-extended
         emit(SW(29, 'hB4, 0));        // mem[0xB4] = 0x00007F01
+        emit(LHU(29, 'hA2, 0));       // same halfword as the lh above (sign 1), zero-extended
+        emit(SW(29, 'hC8, 0));        // mem[0xC8] = 0x000080FF
         // Stores over a 0xDEAD_BEEF background: the bytes outside wstrb must keep their old value,
         // which a zero background could not show. addr[1:0] != 0 so a missing shift is visible.
         emit(LUI(11, 'h1234B));       // x11 = 0x1234B000
@@ -620,6 +622,7 @@ module tb_cpu;
         check_mem(32'hAC, 32'h0000_007F, "lb sign 0");
         check_mem(32'hB0, 32'hFFFF_80FF, "lh sign 1");
         check_mem(32'hB4, 32'h0000_7F01, "lhu");
+        check_mem(32'hC8, 32'h0000_80FF, "lhu sign 1");
         check_mem(32'hC0, 32'hDEAD_CDEF, "sb byte 1");
         check_mem(32'hC4, 32'hABCD_BEEF, "sh bytes 3:2");
         // Test 22

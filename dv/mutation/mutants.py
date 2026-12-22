@@ -319,4 +319,11 @@ MUTANTS = [
                 "assign rs2_addr = if_id_instruction[24:20];")],
         expect="killed", killer="[FAIL] stalls: addi imm[4:0] = lw rd",
     ),
+    dict(
+        id="m38_lhu_sign_extend",
+        desc="MEM: LHU sign-extends instead of zero-extending",
+        edits=[(CPU, "3'b101:  load_data = {16'b0, load_shifted[15:0]};",
+                     "3'b101:  load_data = {{16{load_shifted[15]}}, load_shifted[15:0]};")],
+        expect="killed", killer="[FAIL] mem[0xc8] lhu sign 1",
+    ),
 ]
