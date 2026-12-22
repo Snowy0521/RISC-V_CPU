@@ -502,18 +502,63 @@ module cpu(
     end
 
     // ==================================== MEM Stage ====================================
-    logic [31:0] mem_rdata; // Data read from memory
+    logic [31:0] mem_rdata;   // Whole word read from memory
+    logic [31:0] store_wdata; // rs2 copied onto every byte lane
+    logic [3:0]  store_wstrb; // Which byte lanes the store writes
+    logic [15:0] load_shifted; // Addressed byte/halfword moved down to bit 0
+    logic [31:0] load_data;   // Sign/zero-extended load result
+
+    // Store: funct3[1:0] gives the width (00 byte, 01 half, 10 word).
+    // Copy the low byte/halfword onto every lane, then enable only the
+    // addressed lane(s). Misaligned accesses are not supported.
+    always_comb begin
+        case (ex_mem_funct3[1:0])
+            2'b00: begin // SB
+                store_wdata = {4{ex_mem_rs2_data[7:0]}};
+                store_wstrb = 4'b0001 << ex_mem_alu_result[1:0];
+            end
+            2'b01: begin // SH
+                store_wdata = {2{ex_mem_rs2_data[15:0]}};
+                store_wstrb = 4'b0011 << ex_mem_alu_result[1:0];
+            end
+            default: begin // SW
+                store_wdata = ex_mem_rs2_data;
+                store_wstrb = 4'b1111;
+            end
+        endcase
+    end
 
     // Instantiate the data memory
     memory data_memory(
         .clk(clk),
         .mem_read(ex_mem_valid && ex_mem_mem_read_enable),
-        .mem_write(ex_mem_valid && ex_mem_mem_write_enable),
+        .mem_write(ex_mem_valid && ex_mem_mem_write_enable), // wstrb only matters when this is 1
         .addr(ex_mem_alu_result),
-        .wdata(ex_mem_rs2_data),
-        .wstrb(4'b1111), // Write all bytes for this test
+        .wdata(store_wdata),
+        .wstrb(store_wstrb),
         .rdata(mem_rdata)
     );
+
+    // Load: shift the addressed byte/halfword down to bit 0, then extend.
+    // Same as (mem_rdata >> 8*addr[1:0]), keeping only the low 16 bits LB/LH need.
+    always_comb begin
+        case (ex_mem_alu_result[1:0])
+            2'b00:   load_shifted = mem_rdata[15:0];
+            2'b01:   load_shifted = mem_rdata[23:8];
+            2'b10:   load_shifted = mem_rdata[31:16];
+            default: load_shifted = {8'b0, mem_rdata[31:24]}; // Only a byte fits here
+        endcase
+    end
+
+    always_comb begin
+        case (ex_mem_funct3)
+            3'b000:  load_data = {{24{load_shifted[7]}},  load_shifted[7:0]};  // LB
+            3'b001:  load_data = {{16{load_shifted[15]}}, load_shifted[15:0]}; // LH
+            3'b100:  load_data = {24'b0, load_shifted[7:0]};                   // LBU
+            3'b101:  load_data = {16'b0, load_shifted[15:0]};                  // LHU
+            default: load_data = mem_rdata;                                    // LW
+        endcase
+    end
 
     // MEM/WB Pipeline Register Update
     always_ff @(posedge clk) begin
@@ -531,7 +576,7 @@ module cpu(
             mem_wb_valid <= 1'b0;
         end else begin
             mem_wb_alu_result <= ex_mem_alu_result;
-            mem_wb_mem_rdata <= mem_rdata;
+            mem_wb_mem_rdata <= load_data; // Already extended, so WB and MEM/WB forwarding see the final value
             mem_wb_opcode <= ex_mem_opcode;
             mem_wb_mem_to_reg <= ex_mem_mem_to_reg;
             mem_wb_rd_addr <= ex_mem_rd_addr;
