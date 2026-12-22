@@ -246,6 +246,9 @@ module tb_cpu;
     logic [31:0] last_retired_pc_plus4 = 0;
     int          stall_cycles = 0;
     int          flush_cycles = 0;
+    // Test 23: stall cycles counted while one given instruction sits in ID
+    logic [31:0] no_stall_pc = 32'hFFFF_FFFF, one_stall_pc = 32'hFFFF_FFFF;
+    int          stalls_at_no_stall_pc = 0, stalls_at_one_stall_pc = 0;
     logic        trace;
     logic        events;
 
@@ -265,6 +268,9 @@ module tb_cpu;
             if (trace) display_pipeline_state();
             if (events) display_events();
             if (uut.stall) stall_cycles++;
+            // A stall holds the dependent instruction in ID, so if_id_pc says which one is waiting
+            if (uut.stall && uut.if_id_pc == no_stall_pc)  stalls_at_no_stall_pc++;
+            if (uut.stall && uut.if_id_pc == one_stall_pc) stalls_at_one_stall_pc++;
             if (uut.flush) flush_cycles++;
             if (uut.mem_wb_valid) begin
                 // RV32I without C: every retired PC is 4-byte aligned
@@ -495,6 +501,18 @@ module tb_cpu;
         emit(ADDI(29, 0, 1));
         emit(SW(29, 'hB8, 0));        // mem[0xB8] = 1: the PC really reached the branch target
 
+        // Test 23: load-use stalls only for registers the instruction really reads
+        // addi x29, x0, 29 has imm[4:0] = 29 in the rs2 field [24:20]; I-type has no rs2, so no stall.
+        // The real load-use pair is the positive control: it proves the per-PC count works
+        // (an "expect 0" check alone would also pass if the count never matched).
+        emit(LW(29, 0, 0));           // x29 = mem[0x0] = 4
+        no_stall_pc = n_inst * 4;
+        emit(ADDI(29, 0, 29));        // [24:20] = 29 = lw rd, but addi does not read rs2: 0 stalls
+        emit(SW(29, 'hBC, 0));        // mem[0xBC] = 29: the addi result, not the loaded 4
+        emit(LW(29, 0, 0));           // x29 = 4
+        one_stall_pc = n_inst * 4;
+        emit(ADD(29, 29, 0));         // reads x29 right after the load: exactly 1 stall
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -607,6 +625,10 @@ module tb_cpu;
         // Test 22
         check_mem(32'h9C, 32'h0, "wrong-path jal no rd write");
         check_mem(32'hB8, 32'h1, "branch target over jal");
+        // Test 23
+        check_mem(32'hBC, 32'd29, "addi imm = lw rd");
+        check(stalls_at_no_stall_pc,  0, "stalls: addi imm[4:0] = lw rd");
+        check(stalls_at_one_stall_pc, 1, "stalls: real load-use");
     endtask
 
     // ==================================== Main ====================================

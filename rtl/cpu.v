@@ -184,6 +184,7 @@ module cpu(
     // ==================================== ID Stage ====================================
 
     logic [4:0]  rs1_addr, rs2_addr, rd_addr; // Register addresses
+    logic        uses_rs1, uses_rs2; // Whether the instruction really reads rs1 / rs2
     logic [31:0] rs1_data, rs2_data; // Register file data
     logic [31:0] imm; // Immediate values
     logic [6:0]  opcode;
@@ -203,8 +204,14 @@ module cpu(
     assign opcode = if_id_instruction[6:0];
     assign rd_addr = if_id_instruction[11:7];
     assign funct3 = if_id_instruction[14:12];
-    assign rs1_addr = (opcode == OPCODE_LUI || opcode == OPCODE_AUIPC) ? 5'd0 : if_id_instruction[19:15];
-    assign rs2_addr = if_id_instruction[24:20];
+    // Only R/S/B have an rs2 field, and U-type and JAL have no rs1 field: in those instructions the bits
+    // are immediate. Forcing an unused address to x0 keeps it out of the load-use stall, forwarding
+    // and the register read in one place (x0 never stalls, is never forwarded, and reads 0).
+    assign uses_rs1 = (opcode == OPCODE_R_TYPE) || (opcode == OPCODE_ARITH) || (opcode == OPCODE_LOAD) ||
+                      (opcode == OPCODE_STORE)  || (opcode == OPCODE_BRANCH) || (opcode == OPCODE_JALR);
+    assign uses_rs2 = (opcode == OPCODE_R_TYPE) || (opcode == OPCODE_STORE) || (opcode == OPCODE_BRANCH);
+    assign rs1_addr = uses_rs1 ? if_id_instruction[19:15] : 5'd0;
+    assign rs2_addr = uses_rs2 ? if_id_instruction[24:20] : 5'd0;
     assign funct7 = if_id_instruction[31:25];
 
     // Immediate generation (I-type, S-type, B-type, U-type, J-type)

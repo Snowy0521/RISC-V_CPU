@@ -212,9 +212,9 @@ MUTANTS = [
     ),
     dict(
         id="m22_utype_reads_rs1",
-        desc="U-type instructions (LUI/AUIPC) read rs1 instead of using 0",
+        desc="rs1 not gated by uses_rs1: U-type (LUI/AUIPC) and JAL read their immediate bits as rs1",
         edits=[(CPU,
-                "assign rs1_addr = (opcode == OPCODE_LUI || opcode == OPCODE_AUIPC) ? 5'd0 : if_id_instruction[19:15];",
+                "assign rs1_addr = uses_rs1 ? if_id_instruction[19:15] : 5'd0;",
                 "assign rs1_addr = if_id_instruction[19:15];")],
         expect="killed", killer="[FAIL] mem[0x38] lui",
     ),
@@ -310,5 +310,13 @@ MUTANTS = [
                 "        end else if (branch_condition_met) begin\n"
                 "            pc_next = ex_mem_pc_branch;\n")],
         expect="killed", killer="[FAIL] mem[0xb8] branch target over jal",
+    ),
+    dict(
+        id="m37_rs2_not_gated",
+        desc="rs2 not gated by uses_rs2: I-type immediate bits [24:20] cause false load-use stalls",
+        edits=[(CPU,
+                "assign rs2_addr = uses_rs2 ? if_id_instruction[24:20] : 5'd0;",
+                "assign rs2_addr = if_id_instruction[24:20];")],
+        expect="killed", killer="[FAIL] stalls: addi imm[4:0] = lw rd",
     ),
 ]
