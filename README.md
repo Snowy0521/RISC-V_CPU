@@ -46,6 +46,7 @@ make test                               # all directed testbenches
 make test-cpu PLUSARGS="+events"        # full core, with a forward / stall / flush log
 make mutate                             # mutation testing: do the tests catch injected RTL bugs?
 make run-fw                             # run sw/ self-checking firmware on Icarus until it writes tohost: PASS/FAIL
+make spike                              # same firmware ELF on Spike, the reference model: PASS/FAIL
 make sim                                # same firmware on the Verilator model -> build/sim.vcd (waveform only, no PASS/FAIL)
 make wave                               # open the waveform in GTKWave
 ```

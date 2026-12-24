@@ -20,6 +20,14 @@ RISCV_PREFIX := $(if $(shell command -v riscv32-unknown-elf-gcc),riscv32-unknown
 endif
 ARCH_FLAGS = -march=rv32i -mabi=ilp32
 
+# Memory map for compiled programs: must match sw/link.ld and dv/tb/tb_firmware.v
+MEM_BASE = 80000000
+MEM_ADDR_BITS = 16
+MEM_SIZE = $(shell echo $$((1 << $(MEM_ADDR_BITS))))
+
+# Reference model; override with SPIKE=/path/to/spike
+SPIKE ?= $(or $(shell command -v spike),$(HOME)/tools/riscv/spike/bin/spike)
+
 # Outputs
 ELF = $(BUILD_DIR)/obj/firmware.elf
 IMG = $(BUILD_DIR)/bin/firmware.img
@@ -29,23 +37,24 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike sim wave view-asm clean help
 
 all: test run-fw sim
 
 # ------------------------------------------------------------------ Firmware
-$(ELF): $(FIRMWARE_SRC) $(LINKER_SCRIPT)
+$(ELF): $(FIRMWARE_SRC) $(LINKER_SCRIPT) Makefile
 	@mkdir -p $(dir $@)
-	$(RISCV_PREFIX)-gcc $(ARCH_FLAGS) $(FIRMWARE_SRC) -nostdlib -T $(LINKER_SCRIPT) -o $@
+	$(RISCV_PREFIX)-gcc $(ARCH_FLAGS) $(FIRMWARE_SRC) -nostdlib -T $(LINKER_SCRIPT) \
+		-Wl,--no-warn-rwx-segments -o $@
 	$(RISCV_PREFIX)-objdump -D $@ > $@.lst
 
-# Memory image for $readmemh: one 32-bit word per line, zero-padded to 2048 words (8 KB)
+# Memory image for $readmemh: one 32-bit word per line, zero-padded to the memory size
 $(IMG): $(ELF)
 	@mkdir -p $(dir $@)
-	$(RISCV_PREFIX)-objcopy -O binary $< $(dir $@)firmware.bin
+	$(RISCV_PREFIX)-objcopy -O binary --gap-fill 0 \
+		--pad-to $$((0x$(MEM_BASE) + $(MEM_SIZE))) $< $(dir $@)firmware.bin
 	hexdump -v -e '1/4 "%08x" "\n"' $(dir $@)firmware.bin > $@
 	@rm -f $(dir $@)firmware.bin
-	@n=$$(wc -l < $@); while [ $$n -lt 2048 ]; do echo 00000000; n=$$((n + 1)); done >> $@
 
 view-asm: $(ELF)
 	@head -30 $(ELF).lst
@@ -78,16 +87,26 @@ mutate:
 	python3 dv/mutation/run_mutants.py $(MUTANTS)
 
 # --------------------------------------------------------- Firmware on Icarus
-# Run the compiled program (sw/) until it writes tohost; PLUSARGS="+vcd +max_cycles=N" optional
+# Run the compiled program (sw/) until it writes tohost; PLUSARGS="+vcd +max_cycles=N" optional.
+# The tohost address comes from the ELF, so the linker is free to move it.
 run-fw: $(IMG)
 	@mkdir -p $(BUILD_DIR)
 	iverilog -g2012 -o $(BUILD_DIR)/tb_firmware.vvp $(RTL) $(TB_DIR)/tb_firmware.v
-	cd $(BUILD_DIR) && vvp tb_firmware.vvp +firmware=bin/firmware.img $(PLUSARGS)
+	cd $(BUILD_DIR) && vvp tb_firmware.vvp +firmware=bin/firmware.img \
+		+tohost=$$($(RISCV_PREFIX)-nm obj/firmware.elf | awk '$$3 == "tohost" {print $$1}') $(PLUSARGS)
+
+# Same ELF on Spike with the same memory. Spike exits with tohost >> 1: 0 = pass, n = test n failed.
+# The timeout covers a program that never writes tohost.
+spike: $(ELF)
+	@timeout 20 $(SPIKE) --isa=rv32i -m0x$(MEM_BASE):$(MEM_SIZE) $(ELF); rc=$$?; \
+	if [ $$rc -eq 0 ]; then echo "PASS (Spike): $(ELF)"; \
+	else echo "FAIL (Spike): $(ELF), exit code $$rc"; exit 1; fi
 
 # ------------------------------------------------------- Firmware on Verilator
-$(SIM): $(RTL) $(VERILATOR_TOP)
+$(SIM): $(RTL) $(VERILATOR_TOP) Makefile
 	@mkdir -p $(BUILD_DIR)
 	verilator -Wall --cc --exe --trace --trace-structs -O2 --top-module cpu \
+		-GRESET_PC="32'h$(MEM_BASE)" -GMEM_ADDR_BITS=$(MEM_ADDR_BITS) \
 		--Mdir $(BUILD_DIR)/verilator $(VERILATOR_TOP) $(RTL)
 	$(MAKE) -C $(BUILD_DIR)/verilator -f Vcpu.mk
 
@@ -109,6 +128,7 @@ help:
 	@echo "make test-alu | test-regfile | test-memory"
 	@echo "make mutate         mutation testing: check that the tests catch each bug in dv/mutation/mutants.py"
 	@echo "make run-fw         build firmware (sw/) and run it on Icarus until it writes tohost: PASS/FAIL"
+	@echo "make spike          run the same firmware ELF on Spike, the reference model: PASS/FAIL"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE) (waveform only, no PASS/FAIL)"
 	@echo "make wave           open $(WAVE) in GTKWave"
 	@echo "make view-asm       show the firmware disassembly"

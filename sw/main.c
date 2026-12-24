@@ -1,10 +1,10 @@
 // Self-checking firmware. start.s writes 1 (pass) to tohost after main returns,
 // and ignores main's return value, so a failed check writes its own fail code:
 // tohost = (n << 1) | 1 for test n, and the testbench stops right there.
-#define TOHOST (*(volatile unsigned int *)0x1000)
+extern volatile unsigned int tohost; // defined in start.s
 
 static void fail(unsigned int n) {
-    TOHOST = (n << 1) | 1;
+    tohost = (n << 1) | 1;
     while (1) {} // never reached: the testbench stops on the tohost store
 }
 
