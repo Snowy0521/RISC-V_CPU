@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the riscv-arch-test RV32I tests on the core and on Spike and compare the results.
+"""Run the riscv-arch-test tests for RV32I on the core and on Spike and compare the results.
 
 For each test: compile it, run the ELF on both simulators, then compare
   trace      every retired instruction (dv/compare/compare_trace.py): finds the first wrong one
@@ -10,6 +10,7 @@ The expected signature comes from Spike. A saved run of the core itself would on
 result changed, not that it was wrong.
 
 A test passes only if both match. A missing, empty or short signature is an error, never a match.
+A full run also fails if the checkout does not contain exactly EXPECTED_TESTS tests.
 Exit code: 0 only if every selected test passes.
 
 Usage: run_arch_test.py --suite <riscv-arch-test checkout> [--spike PATH] [--prefix PREFIX] [test ...]
@@ -34,6 +35,15 @@ WORK = ROOT / "build" / "arch_test"
 RTL = [ROOT / "rtl" / f for f in ("cpu.v", "alu.v", "register_file.v", "memory.v")]
 TB = ROOT / "dv" / "tb" / "tb_firmware.v"
 VVP = WORK / "tb_firmware.vvp"
+
+# Directories under riscv-test-suite/rv32i_m, and which tests to take from each
+SOURCES = [
+    ("I/src", "*.S"),
+    # The other misalign* tests need a trap handler or compressed instructions. This one does not:
+    # only bit 0 of the JALR target is set, and JALR clears it, so the target is aligned.
+    ("privilege/src", "misalign1-jalr-01.S"),
+]
+EXPECTED_TESTS = 39  # 38 + 1, at riscv-arch-test commit 9bceaf5
 
 MEM_BASE = 0x80000000  # must match link.ld and tb_firmware.v
 MEM_ADDR_BITS = 21     # 2 MB, must match link.ld
@@ -182,10 +192,14 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
     args = ap.parse_args()
 
-    src_dir = args.suite / "riscv-test-suite" / "rv32i_m" / "I" / "src"
-    sources = {p.stem: p for p in sorted(src_dir.glob("*.S"))}
+    src_root = args.suite / "riscv-test-suite" / "rv32i_m"
+    sources = {p.stem: p for subdir, pattern in SOURCES for p in sorted((src_root / subdir).glob(pattern))}
     if not sources:
-        sys.exit(f"no tests in {src_dir}: set ARCH_TEST to a riscv-arch-test checkout (framework 3.x)")
+        sys.exit(f"no tests in {src_root}: set ARCH_TEST to a riscv-arch-test checkout (framework 3.x)")
+    # "2/2 passed" on an incomplete checkout would look like success
+    if not args.tests and len(sources) != EXPECTED_TESTS:
+        sys.exit(f"found {len(sources)} tests in {src_root}, expected {EXPECTED_TESTS}: incomplete checkout, "
+                 "or another version of the suite (then check the list and update EXPECTED_TESTS)")
     unknown = sorted(set(args.tests) - set(sources))
     if unknown:
         sys.exit(f"unknown test(s): {', '.join(unknown)}")
@@ -200,15 +214,15 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda src: run_test(args, src), selected))
 
-    print(f"{'test':<16}{'insns':>7}  {'trace':<10}{'words':>6}  signature")
+    print(f"{'test':<20}{'insns':>7}  {'trace':<10}{'words':>6}  signature")
     for r in results:
         if r.error:
-            print(f"{r.test:<16}ERROR: {r.error}")
+            print(f"{r.test:<20}ERROR: {r.error}")
             continue
         trace = "match" if r.trace_at is None else "MISMATCH"
         sig = ("none (stopped early)" if r.detail and r.detail[2] is None
                else "match" if r.sig_at is None else "MISMATCH")
-        print(f"{r.test:<16}{r.insns:>7}  {trace:<10}{r.words:>6}  {sig}")
+        print(f"{r.test:<20}{r.insns:>7}  {trace:<10}{r.words:>6}  {sig}")
 
     failed = [r for r in results if not r.ok]
     for r in [r for r in failed if r.detail][:SHOW]:
