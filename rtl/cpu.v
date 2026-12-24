@@ -1,4 +1,7 @@
-module cpu(
+module cpu #(
+    parameter logic [31:0] RESET_PC      = 32'h0, // first instruction fetched after reset
+    parameter int          MEM_ADDR_BITS = 13     // each memory holds 2^MEM_ADDR_BITS bytes
+)(
     input clk,
     input reset
 );
@@ -148,14 +151,14 @@ module cpu(
     // PC update
     always_ff @(posedge clk) begin
         if (reset) begin
-            pc <= 32'b0; // Reset PC to 0
+            pc <= RESET_PC;
         end else begin
             pc <= pc_next; // Update PC
         end
     end
 
     // Instantiate the instruction memory
-    memory instruction_memory(
+    memory #(.ADDR_BITS(MEM_ADDR_BITS)) instruction_memory(
         .clk(clk),
         .mem_read(1'b1), // Instruction memory is read-only
         .mem_write(1'b0), // No write operation for instruction memory
@@ -536,7 +539,7 @@ module cpu(
     end
 
     // Instantiate the data memory
-    memory data_memory(
+    memory #(.ADDR_BITS(MEM_ADDR_BITS)) data_memory(
         .clk(clk),
         .mem_read(ex_mem_valid && ex_mem_mem_read_enable),
         .mem_write(ex_mem_valid && ex_mem_mem_write_enable), // wstrb only matters when this is 1

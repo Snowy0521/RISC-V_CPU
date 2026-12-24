@@ -102,7 +102,7 @@ MUTANTS = [
     dict(
         id="m6_mem_read",
         desc="memory: read data inverted",
-        edits=[("rtl/memory.v", "? mem[addr[12:2]] :", "? ~mem[addr[12:2]] :")],
+        edits=[("rtl/memory.v", "? mem[word] :", "? ~mem[word] :")],
         expect="killed", killer="Test Failed: Expected 0xDEAD_BEEF",
     ),
     dict(
