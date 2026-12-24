@@ -8,6 +8,9 @@
 //   +max_cycles=<n>   timeout, default 10000
 //   +trace            print one line per retired instruction (format below)
 //   +vcd              dump waveforms to tb_firmware.vcd
+//   +signature=<file> after the tohost store, write data memory from +sig_begin=<hex> up to (not
+//                     including) +sig_end=<hex> to a file, one 32-bit word per line, as Spike does
+//                     (used by dv/arch_test/)
 //
 // Trace format, one line per instruction that reaches WB with valid = 1:
 //   0x80000018 (0xfe010113) x2  0x8000ffe0           register write (writes to x0 are not shown)
@@ -16,10 +19,11 @@
 //                                                    2 hex digits for sb, 4 for sh, 8 for sw
 //   0x80000030 (0x01c12083) x1  0x8000000c mem 0x8000fffc  load: value and address (address only if rd = x0)
 //   0x80000014 (0x0000006f)                          neither
-module tb_firmware;
-    // Memory map: must match sw/link.ld and the Makefile
+module tb_firmware #(
+    parameter int MEM_ADDR_BITS = 16 // 64 KB; dv/arch_test/ overrides it with iverilog -P
+);
+    // Memory map: must match the linker script of the program and the Makefile
     localparam logic [31:0] MEM_BASE      = 32'h8000_0000;
-    localparam int          MEM_ADDR_BITS = 16; // 64 KB
     localparam logic [31:0] MEM_SIZE      = 32'd1 << MEM_ADDR_BITS;
     localparam logic [6:0]  OPCODE_LOAD   = 7'b0000011;
 
@@ -31,6 +35,8 @@ module tb_firmware;
     logic trace;
     logic [31:0] tohost_addr;
     logic [31:0] tohost = 0; // value of the tohost store, once seen in MEM
+    string signature_file = "";
+    logic [31:0] sig_begin, sig_end;
 
     cpu #(.RESET_PC(MEM_BASE), .MEM_ADDR_BITS(MEM_ADDR_BITS)) uut(.clk(clk), .reset(reset));
 
@@ -38,6 +44,16 @@ module tb_firmware;
     function automatic logic in_mem(input logic [31:0] addr);
         return (addr - MEM_BASE) < MEM_SIZE;
     endfunction
+
+    // Read data_memory: stores only go there, instruction_memory still holds the initial image.
+    task automatic write_signature;
+        int fd = $fopen(signature_file, "w");
+        if (fd == 0)
+            $fatal(1, "cannot write signature file %s", signature_file);
+        for (logic [31:0] a = sig_begin; a < sig_end; a += 4)
+            $fdisplay(fd, "%h", uut.data_memory.mem[(a - MEM_BASE) >> 2]);
+        $fclose(fd);
+    endtask
 
     always #5 clk = ~clk;
 
@@ -48,6 +64,13 @@ module tb_firmware;
             $fatal(1, "no tohost address: pass +tohost=<hex address of the tohost symbol>");
         void'($value$plusargs("max_cycles=%d", max_cycles));
         trace = $test$plusargs("trace");
+        if ($value$plusargs("signature=%s", signature_file)) begin
+            if (!$value$plusargs("sig_begin=%h", sig_begin) || !$value$plusargs("sig_end=%h", sig_end))
+                $fatal(1, "+signature needs +sig_begin=<hex> and +sig_end=<hex>");
+            if (sig_end <= sig_begin || !in_mem(sig_begin) || !in_mem(sig_end - 1)
+                || sig_begin[1:0] != 0 || sig_end[1:0] != 0)
+                $fatal(1, "bad signature range 0x%h..0x%h", sig_begin, sig_end);
+        end
         if ($test$plusargs("vcd")) begin
             $dumpfile("tb_firmware.vcd");
             $dumpvars(0, tb_firmware);
@@ -86,7 +109,10 @@ module tb_firmware;
             end
 
             // The tohost store was seen in MEM last cycle and has now retired (and been traced): stop.
+            // Every older store is in memory by now, so the signature is complete.
             if (tohost != 0) begin
+                if (signature_file != "")
+                    write_signature();
                 if (tohost == 1)
                     $display("PASS: %s (%0d cycles)", firmware, cycles);
                 else

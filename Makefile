@@ -21,12 +21,16 @@ endif
 ARCH_FLAGS = -march=rv32i -mabi=ilp32
 
 # Memory map for compiled programs: must match sw/link.ld and dv/tb/tb_firmware.v
+# (arch-test uses a larger memory, set in dv/arch_test/)
 MEM_BASE = 80000000
 MEM_ADDR_BITS = 16
 MEM_SIZE = $(shell echo $$((1 << $(MEM_ADDR_BITS))))
 
 # Reference model; override with SPIKE=/path/to/spike
 SPIKE ?= $(or $(shell command -v spike),$(HOME)/tools/riscv/spike/bin/spike)
+
+# riscv-arch-test checkout, framework 3.x (branch old-framework-3.x); not part of this repo
+ARCH_TEST ?= $(HOME)/tools/src/arch-test-3x
 
 # Outputs
 ELF = $(BUILD_DIR)/obj/firmware.elf
@@ -37,7 +41,7 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare arch-test sim wave view-asm clean help
 
 all: test run-fw sim
 
@@ -115,6 +119,11 @@ compare: $(IMG)
 	python3 dv/compare/compare_trace.py $(BUILD_DIR)/dut.trace $(BUILD_DIR)/spike.trace \
 		--tohost $$tohost --start $(MEM_BASE) --lst $(ELF).lst
 
+# RISC-V architectural tests (RV32I): compile each test, run it on the core and on Spike, compare
+# the trace and the signature. TESTS="add-01 sb-align-01" runs a subset.
+arch-test:
+	python3 dv/arch_test/run_arch_test.py --suite $(ARCH_TEST) --spike $(SPIKE) --prefix $(RISCV_PREFIX) $(TESTS)
+
 # ------------------------------------------------------- Firmware on Verilator
 $(SIM): $(RTL) $(VERILATOR_TOP) Makefile
 	@mkdir -p $(BUILD_DIR)
@@ -143,6 +152,7 @@ help:
 	@echo "make run-fw         build firmware (sw/) and run it on Icarus until it writes tohost: PASS/FAIL"
 	@echo "make spike          run the same firmware ELF on Spike, the reference model: PASS/FAIL"
 	@echo "make compare        run the firmware on the core and on Spike, compare every retired instruction"
+	@echo "make arch-test      riscv-arch-test RV32I on the core and on Spike: compare trace and signature; TESTS=\"add-01\" for a subset"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE) (waveform only, no PASS/FAIL)"
 	@echo "make wave           open $(WAVE) in GTKWave"
 	@echo "make view-asm       show the firmware disassembly"
