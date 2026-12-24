@@ -563,7 +563,6 @@ module cpu #(
     always_comb begin
         case (ex_mem_funct3)
             3'b000:  load_data = {{24{load_shifted[7]}},  load_shifted[7:0]};  // LB
-            3'b000:  load_data = {{24{load_shifted[7]}},  load_shifted[7:0]};  // LB
             3'b001:  load_data = {{16{load_shifted[15]}}, load_shifted[15:0]}; // LH
             3'b100:  load_data = {24'b0, load_shifted[7:0]};                   // LBU
             3'b101:  load_data = {16'b0, load_shifted[15:0]};                  // LHU
