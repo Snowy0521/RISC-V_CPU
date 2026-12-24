@@ -41,7 +41,7 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare arch-test sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare arch-test check sim wave view-asm clean help
 
 all: test run-fw sim
 
@@ -124,6 +124,10 @@ compare: $(IMG)
 arch-test:
 	python3 dv/arch_test/run_arch_test.py --suite $(ARCH_TEST) --spike $(SPIKE) --prefix $(RISCV_PREFIX) $(TESTS)
 
+# Everything, before a commit. Needs Spike and the arch-test checkout.
+check: all mutate compare arch-test
+	@echo "make check: all passed"
+
 # ------------------------------------------------------- Firmware on Verilator
 $(SIM): $(RTL) $(VERILATOR_TOP) Makefile
 	@mkdir -p $(BUILD_DIR)
@@ -145,6 +149,7 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 help:
+	@echo "make check          run before every commit: all + mutate + compare + arch-test"
 	@echo "make test           all directed testbenches (Icarus)"
 	@echo "make test-cpu       full-core testbench; PLUSARGS=\"+events +trace +vcd\" for hazard log / trace / waveform"
 	@echo "make test-alu | test-regfile | test-memory"

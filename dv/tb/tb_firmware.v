@@ -19,6 +19,9 @@
 //                                                    2 hex digits for sb, 4 for sh, 8 for sw
 //   0x80000030 (0x01c12083) x1  0x8000000c mem 0x8000fffc  load: value and address (address only if rd = x0)
 //   0x80000014 (0x0000006f)                          neither
+//
+// Stops with FAIL when the program does something the core does not support and would otherwise
+// get silently wrong: an access outside memory, or an instruction that is not in RV32I.
 module tb_firmware #(
     parameter int MEM_ADDR_BITS = 16 // 64 KB; dv/arch_test/ overrides it with iverilog -P
 );
@@ -43,6 +46,35 @@ module tb_firmware #(
     // Unsigned, so an address below MEM_BASE wraps to a huge offset and fails too
     function automatic logic in_mem(input logic [31:0] addr);
         return (addr - MEM_BASE) < MEM_SIZE;
+    endfunction
+
+    // Is this an RV32I instruction the core supports? Written from the encoding tables in the ISA
+    // manual, not from the decoder in cpu.v: a check that reuses the decoder repeats its mistakes.
+    // Not supported, so rejected: ECALL, EBREAK and CSR instructions (opcode 1110011), and every
+    // extension. 16-bit instructions have insn[1:0] != 11, so they match no opcode here.
+    function automatic logic is_supported(input logic [31:0] insn);
+        logic [2:0] funct3;
+        logic [6:0] funct7;
+        funct3 = insn[14:12];
+        funct7 = insn[31:25];
+        // Assign the result once per branch: `return` inside this case crashes Icarus
+        case (insn[6:0])
+            7'b0110111, 7'b0010111, 7'b1101111:                                     // LUI, AUIPC, JAL
+                is_supported = 1'b1;
+            7'b1100111: is_supported = (funct3 == 3'b000);                          // JALR
+            7'b1100011: is_supported = (funct3 != 3'b010 && funct3 != 3'b011);      // branches
+            7'b0000011: is_supported = (funct3 != 3'b011 && funct3 < 3'b110);       // LB LH LW LBU LHU
+            7'b0100011: is_supported = (funct3 < 3'b011);                           // SB SH SW
+            7'b0010011: case (funct3)
+                3'b001:  is_supported = (funct7 == 7'b0000000);                     // SLLI
+                3'b101:  is_supported = (funct7 == 7'b0000000 || funct7 == 7'b0100000); // SRLI, SRAI
+                default: is_supported = 1'b1;                                       // no funct7: it is imm[11:5]
+            endcase
+            7'b0110011: is_supported = (funct7 == 7'b0000000)                       // R-type; 0000001 is MUL/DIV
+                || (funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101)); // SUB, SRA
+            7'b0001111: is_supported = (funct3 == 3'b000);                          // FENCE; 001 is FENCE.I
+            default:    is_supported = 1'b0;
+        endcase
     endfunction
 
     // Read data_memory: stores only go there, instruction_memory still holds the initial image.
@@ -107,6 +139,13 @@ module tb_firmware #(
                 end
                 $display("");
             end
+
+            // The core has no illegal-instruction trap: it would run mul as add and carry on.
+            // Checked at retirement, because wrong-path fetches may be data or anything else.
+            // !== also catches an X.
+            if (uut.mem_wb_valid && is_supported(uut.mem_wb_instruction) !== 1'b1)
+                $fatal(1, "FAIL: %s, unsupported instruction 0x%h at PC 0x%h", firmware,
+                       uut.mem_wb_instruction, uut.mem_wb_pc_plus4 - 4);
 
             // The tohost store was seen in MEM last cycle and has now retired (and been traced): stop.
             // Every older store is in memory by now, so the signature is complete.
