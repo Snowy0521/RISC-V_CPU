@@ -19,6 +19,7 @@ A from-scratch 5-stage pipelined RISC-V core in Verilog (integer subset of RV32I
 | [`rtl/`](rtl/) | Design: `cpu.v` (pipeline), `alu.v`, `register_file.v`, `memory.v` |
 | [`dv/tb/`](dv/tb/) | Directed self-checking testbenches (Icarus Verilog) |
 | [`dv/verilator/`](dv/verilator/) | C++ harness that runs firmware on the Verilator model |
+| [`dv/compare/`](dv/compare/) | Compares the core's retirement trace with Spike's commit log |
 | [`dv/mutation/`](dv/mutation/) | Mutation testing: mutant list and runner |
 | [`sw/`](sw/) | Firmware: startup code, `main.c`, linker script |
 | [`docs/`](docs/) | Schematics, diagrams, reference notes |
@@ -47,6 +48,7 @@ make test-cpu PLUSARGS="+events"        # full core, with a forward / stall / fl
 make mutate                             # mutation testing: do the tests catch injected RTL bugs?
 make run-fw                             # run sw/ self-checking firmware on Icarus until it writes tohost: PASS/FAIL
 make spike                              # same firmware ELF on Spike, the reference model: PASS/FAIL
+make compare                            # run it on both and compare every retired instruction
 make sim                                # same firmware on the Verilator model -> build/sim.vcd (waveform only, no PASS/FAIL)
 make wave                               # open the waveform in GTKWave
 ```

@@ -14,12 +14,14 @@
 //   0x80000024 (0x00f12623) mem 0x8000ffec 0x0000000a store: address, data
 //                                                    data is only the stored bytes, as in Spike:
 //                                                    2 hex digits for sb, 4 for sh, 8 for sw
+//   0x80000030 (0x01c12083) x1  0x8000000c mem 0x8000fffc  load: value and address (address only if rd = x0)
 //   0x80000014 (0x0000006f)                          neither
 module tb_firmware;
     // Memory map: must match sw/link.ld and the Makefile
     localparam logic [31:0] MEM_BASE      = 32'h8000_0000;
     localparam int          MEM_ADDR_BITS = 16; // 64 KB
     localparam logic [31:0] MEM_SIZE      = 32'd1 << MEM_ADDR_BITS;
+    localparam logic [6:0]  OPCODE_LOAD   = 7'b0000011;
 
     logic clk = 0;
     logic reset = 1;
@@ -61,25 +63,26 @@ module tb_firmware;
         if (!reset) begin
             cycles++;
 
-            // Retirement trace. rd_data_wb is what the register file actually writes:
-            // the ALU result, the load data, or PC + 4 for JAL/JALR.
+            // Retirement trace, built up in pieces. rd_data_wb is what the register file actually
+            // writes: the ALU result, the load data, or PC + 4 for JAL/JALR.
             if (trace && uut.mem_wb_valid) begin
+                $write("0x%h (0x%h)", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction);
                 if (uut.mem_wb_reg_write_enable && uut.mem_wb_rd_addr != 0)
-                    $display("0x%h (0x%h) x%-2d 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
-                             uut.mem_wb_rd_addr, uut.rd_data_wb);
-                else if (uut.mem_wb_mem_write_enable)
+                    $write(" x%-2d 0x%h", uut.mem_wb_rd_addr, uut.rd_data_wb);
+                // Separate from the register write: a load to x0 still reads memory
+                if (uut.mem_wb_instruction[6:0] == OPCODE_LOAD)
+                    $write(" mem 0x%h", uut.mem_wb_alu_result);
+                if (uut.mem_wb_mem_write_enable) begin
+                    $write(" mem 0x%h", uut.mem_wb_alu_result);
                     // instruction[13:12] = funct3[1:0] = store width. %h prints as many digits as the
                     // operand is wide, so the part select also sets the digit count.
                     case (uut.mem_wb_instruction[13:12])
-                        2'b00:   $display("0x%h (0x%h) mem 0x%h 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
-                                          uut.mem_wb_alu_result, uut.mem_wb_rs2_data[7:0]);  // sb
-                        2'b01:   $display("0x%h (0x%h) mem 0x%h 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
-                                          uut.mem_wb_alu_result, uut.mem_wb_rs2_data[15:0]); // sh
-                        default: $display("0x%h (0x%h) mem 0x%h 0x%h", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction,
-                                          uut.mem_wb_alu_result, uut.mem_wb_rs2_data);       // sw
+                        2'b00:   $write(" 0x%h", uut.mem_wb_rs2_data[7:0]);  // sb
+                        2'b01:   $write(" 0x%h", uut.mem_wb_rs2_data[15:0]); // sh
+                        default: $write(" 0x%h", uut.mem_wb_rs2_data);       // sw
                     endcase
-                else
-                    $display("0x%h (0x%h)", uut.mem_wb_pc_plus4 - 4, uut.mem_wb_instruction);
+                end
+                $display("");
             end
 
             // The tohost store was seen in MEM last cycle and has now retired (and been traced): stop.

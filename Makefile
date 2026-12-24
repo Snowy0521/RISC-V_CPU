@@ -37,7 +37,7 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare sim wave view-asm clean help
 
 all: test run-fw sim
 
@@ -102,6 +102,19 @@ spike: $(ELF)
 	if [ $$rc -eq 0 ]; then echo "PASS (Spike): $(ELF)"; \
 	else echo "FAIL (Spike): $(ELF), exit code $$rc"; exit 1; fi
 
+# Run the ELF on both and compare every retired instruction. The simulators' own exit codes are
+# ignored: a run that stops early or never halts shows up as a mismatch or error in the comparison.
+compare: $(IMG)
+	@mkdir -p $(BUILD_DIR)
+	iverilog -g2012 -o $(BUILD_DIR)/tb_firmware.vvp $(RTL) $(TB_DIR)/tb_firmware.v
+	@tohost=$$($(RISCV_PREFIX)-nm $(ELF) | awk '$$3 == "tohost" {print $$1}'); \
+	(cd $(BUILD_DIR) && vvp tb_firmware.vvp +firmware=bin/firmware.img +tohost=$$tohost +trace $(PLUSARGS)) \
+		> $(BUILD_DIR)/dut.trace 2>&1; \
+	timeout 20 $(SPIKE) --isa=rv32i -m0x$(MEM_BASE):$(MEM_SIZE) --instructions=100000 --log-commits $(ELF) \
+		> $(BUILD_DIR)/spike.trace 2>&1; \
+	python3 dv/compare/compare_trace.py $(BUILD_DIR)/dut.trace $(BUILD_DIR)/spike.trace \
+		--tohost $$tohost --start $(MEM_BASE) --lst $(ELF).lst
+
 # ------------------------------------------------------- Firmware on Verilator
 $(SIM): $(RTL) $(VERILATOR_TOP) Makefile
 	@mkdir -p $(BUILD_DIR)
@@ -129,6 +142,7 @@ help:
 	@echo "make mutate         mutation testing: check that the tests catch each bug in dv/mutation/mutants.py"
 	@echo "make run-fw         build firmware (sw/) and run it on Icarus until it writes tohost: PASS/FAIL"
 	@echo "make spike          run the same firmware ELF on Spike, the reference model: PASS/FAIL"
+	@echo "make compare        run the firmware on the core and on Spike, compare every retired instruction"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE) (waveform only, no PASS/FAIL)"
 	@echo "make wave           open $(WAVE) in GTKWave"
 	@echo "make view-asm       show the firmware disassembly"
