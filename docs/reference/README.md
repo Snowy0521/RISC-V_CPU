@@ -22,6 +22,6 @@ Chapter 4, *The Processor*, is the basis for this design:
 | Load-use hazard detection and stalling | Hazard detection unit in `rtl/cpu.v` |
 | Control hazards: branch resolved in MEM, flush of the instructions behind it | Branch logic in `rtl/cpu.v` (see README, Bugs Found in Design Review) |
 
-The ALU's NOR operation and the 4-bit control codes come from the book's teaching ALU (they originate in the MIPS edition). RV32I itself has no NOR and needs XOR instead, which is one of the gaps listed under Known Limitations in the top-level README.
+The 4-bit control codes come from the book's teaching ALU (they originate in the MIPS edition). RV32I has no NOR, so `rtl/alu.v` leaves it out and adds codes for the operations the book's ALU lacks: XOR, SLTU, SLL, SRL and SRA.
 
 
