@@ -60,7 +60,7 @@ MUTANTS = [
         id="m1_no_writethrough",
         desc="register file: remove same-cycle write-through",
         edits=[("rtl/register_file.v",
-                "(we && waddr == raddr1 && waddr != 0) ? wdata :", "")],
+                "(we && waddr == raddr1) ? wdata :", "")],
         expect="killed", killer="Write-through failed",
     ),
     dict(
@@ -128,15 +128,6 @@ MUTANTS = [
                 "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs1_addr)",
                 "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr == id_ex_rs1_addr)")],
         expect="killed", killer="[FAIL] mem[0x2c] x0 never forwarded (MEM/WB)",
-    ),
-    dict(
-        id="m10_wt_x0_term",
-        desc="register file: drop `waddr != 0` from the write-through condition",
-        edits=[("rtl/register_file.v",
-                "(we && waddr == raddr1 && waddr != 0) ? wdata :",
-                "(we && waddr == raddr1) ? wdata :")],
-        expect="survives",
-        note="equivalent mutant: the read of x0 is masked by `raddr1 == 0` before the write-through term",
     ),
     dict(
         id="m11_jalr_lsb",

@@ -88,7 +88,7 @@ vsim -c tb_cpu -do "run -all; quit -f"
 |---|---|
 | `make test`, full core | 76 of 76 checks pass |
 | `make arch-test` | 39 of 39 tests match Spike (83,976 instructions, 12,628 signature words) |
-| `make mutate` | 37 of 39 injected bugs caught by the check written for them; the other 2 are equivalent mutants |
+| `make mutate` | 37 of 38 injected bugs caught by the check written for them; the other one is an equivalent mutant |
 
 ### Directed Tests
 
@@ -111,7 +111,7 @@ Spike is an independent implementation of the ISA, so the expected results do no
 - **Signature** (`make arch-test`): each architectural test stores its results in a memory region, which is compared at the end of the run. This covers what the trace cannot: the trace shows the value a store *should* write, the signature what is really in memory.
 - An empty, missing or incomplete trace or signature is an error, never a match.
 
-riscv-arch-test checks each instruction, not the pipeline. Running the 39 mutants against it shows the difference: it catches 32, two of them (`sb`/`sh` writing the wrong bytes) only through the signature. Among the 7 it misses is "never stall on load-use", because no test uses a loaded value in the next instruction. Two of the 7 are equivalent mutants and one only costs cycles; the directed tests catch all but the two equivalent ones.
+riscv-arch-test checks each instruction, not the pipeline. Running the 38 mutants against it shows the difference: it catches 32, two of them (`sb`/`sh` writing the wrong bytes) only through the signature. Among the 6 it misses is "never stall on load-use", because no test uses a loaded value in the next instruction. One of the 6 is an equivalent mutant and one only costs cycles; the directed tests catch all but the equivalent one.
 
 ### Mutation Testing
 
