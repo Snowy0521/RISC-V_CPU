@@ -61,3 +61,7 @@ make check         # everything, before a commit
 
 - Functional coverage
 - Assertions (SVA) for the pipeline control logic
+
+## License
+
+[MIT](LICENSE)
