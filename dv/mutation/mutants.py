@@ -10,6 +10,7 @@ Fields:
   killer  for killed mutants: text that must appear in the test output, so that the mutant
           is caught by the check written for it, not by accident
   note    for surviving mutants: why it is allowed to survive
+  random_misses  why `make random-mutants` cannot find it, for a mutant that `make test` kills
   kind    bug category from KINDS below; required for new mutants (number > KIND_REQUIRED_AFTER)
 
 When a known gap is closed by a new test, change its expect to "killed" and add a killer.
@@ -189,7 +190,7 @@ MUTANTS = [
     ),
     dict(
         id="m17_no_branch_bubble",
-        desc="taken branch does not turn the instruction in EX into a bubble (README Bugs Found #1)",
+        desc="taken branch does not turn the instruction in EX into a bubble (a real bug, fixed)",
         edits=[(CPU,
                 "end else if (branch_condition_met) begin\n"
                 "            // Taken branch in MEM",
@@ -199,7 +200,7 @@ MUTANTS = [
     ),
     dict(
         id="m18_no_store_data_fwd",
-        desc="store data is not forwarded (README Bugs Found #2)",
+        desc="store data is not forwarded (a real bug, fixed)",
         edits=[(CPU,
                 "ex_mem_rs2_data <= alu_b_fwd;",
                 "ex_mem_rs2_data <= id_ex_rs2_data;")],
@@ -341,6 +342,7 @@ MUTANTS = [
                 "assign rs2_addr = uses_rs2 ? if_id_instruction[24:20] : 5'd0;",
                 "assign rs2_addr = if_id_instruction[24:20];")],
         expect="killed", killer="[FAIL] stalls: addi imm[4:0] = lw rd",
+        random_misses="only costs cycles, the results are right; a trace comparison does not see time",
     ),
     dict(
         id="m38_lhu_sign_extend",

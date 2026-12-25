@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""Random regression: riscv-dv programs on the core and on Spike, every retired instruction compared.
+
+For each seed: generate a program with riscv-dv (SystemVerilog/UVM, simulated with Verilator),
+compile it, run the ELF on both simulators and compare the traces. The seed decides the program,
+so a failing seed reproduces the failure.
+
+  fixed seeds (default)  same programs every time: a failure comes from the change under test
+  --new N                N new seeds: looks for bugs that the fixed programs do not reach
+
+The generator is built once under build/random/ and rebuilt when its sources change. Generating a
+program takes 10 to 20 s, so the programs are kept and reused while the generator, its options and
+the seed stay the same. The simulations always run.
+user_extension/ adds a stream that riscv-dv does not have (branch_then_jump_stream.sv).
+
+A run fails if any program mismatches, does not halt or cannot be generated, and also if the
+programs did not contain the situations they are meant to create (see SITUATIONS): a regression
+that stopped generating hazards would otherwise keep passing.
+
+--mutants also runs every mutant of dv/mutation/mutants.py on the same programs: which bugs would
+this regression have found?
+
+Usage: run_random.py --riscv-dv DIR --uvm DIR --verilator PATH [--spike PATH] [--new N] [seed ...]
+"""
+
+import argparse
+import hashlib
+import os
+import random
+import shutil
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+sys.dont_write_bytecode = True  # keep dv/ free of __pycache__
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path[:0] = [str(ROOT / "dv" / "compare"), str(ROOT / "dv" / "mutation")]
+import compare_trace as ct  # noqa: E402
+import cosim  # noqa: E402
+from cosim import MEM_BASE, RunError, must, run  # noqa: E402
+
+WORK = ROOT / "build" / "random"
+GEN_DIR = WORK / "generator"
+GENERATOR = GEN_DIR / "Vuvm"
+VVP = WORK / "tb_firmware.vvp"
+USER_EXT = HERE / "user_extension"
+
+# The Verilator commit that riscv-dv's own CI uses. Verilator 5.053 also builds the generator, but
+# silently ignores some constraints: load/store streams overwrite their own base register.
+VERILATOR_REV = "ae4ea92"
+
+# riscv-dv creates an instruction as a shallow copy of a template: `new instr_template[name]`. The
+# copy includes the template's random generator state, so every copy starts from the same state:
+# without this fix, all ~60 slti of a program had the same immediate and 15 of 16 bne were
+# identical. Reseeding each copy fixes it. The patched file goes to GEN_DIR; the checkout is not changed.
+COPY_FILE = Path("isa") / "riscv_instr.sv"
+COPY_LINE = "     instr_h = new instr_template[name];\n"
+COPY_COUNT = 3
+RESEED_LINE = "     instr_h.srandom($urandom());\n"
+
+DEFAULT_SEEDS = range(1, 9)
+MEM_ADDR_BITS = 21     # 2 MB, enough for the data and stack sections of riscv-dv
+MAX_INSNS = 50000      # Spike timeout, in instructions
+MIN_INSNS = 500        # a shorter run means that the generated program is broken
+SHOW = 3               # failing seeds printed in detail
+
+GEN_OPTIONS = [
+    "+UVM_TESTNAME=riscv_instr_base_test", "+UVM_VERBOSITY=UVM_LOW", "+num_of_tests=1", "+start_idx=0",
+    "+instr_cnt=500", "+num_of_sub_program=0",
+    # RV32I without traps, CSRs or compressed instructions
+    "+bare_program_mode=1", "+boot_mode=m", "+disable_compressed_instr=1", "+no_csr_instr=1",
+    "+no_ebreak=1", "+no_wfi=1", "+no_dret=1", "+no_fence=1",
+]
+# Directed streams mixed into the random instructions: (class name, streams per 1000 instructions)
+STREAMS = [
+    ("riscv_load_store_rand_instr_stream", 20),
+    ("riscv_hazard_instr_stream", 40),              # few registers, so many dependencies
+    ("riscv_load_store_hazard_instr_stream", 20),   # loads and stores to the same addresses
+    ("riscv_jal_instr", 20),
+    ("riscv_loop_instr", 10),                       # backward branches
+    ("branch_then_jump_stream", 30),                # user_extension/
+]
+
+VERILATE_FLAGS = ["--cc", "--exe", "--main", "--timing", "--vpi", "--top-module", "riscv_instr_gen_tb_top",
+                  "-Wno-fatal", "-Wno-lint", "-Wno-ENUMVALUE", "-Wno-COVERIGN", "-Wno-CONSTRAINTIGN",
+                  "-Wno-SYMRSVDWORD"]
+
+# Situations that the programs must contain, counted in the Spike trace
+SITUATIONS = ("load-use", "br+jal", "br+jalr")
+
+
+class Result(NamedTuple):
+    seed: int
+    insns: int = 0
+    counts: Optional[dict] = None
+    mismatch_at: Optional[int] = None
+    detail: Optional[tuple] = None       # (dut, ref), only on a mismatch
+    tohost: int = 0
+    error: Optional[str] = None
+
+    @property
+    def ok(self):
+        return self.error is None and self.mismatch_at is None
+
+
+# ------------------------------------------------------------------ Generator
+def tool_env(args):
+    env = dict(os.environ, RISCV_DV_ROOT=str(args.riscv_dv))
+    env.pop("VERILATOR_ROOT", None)  # may point to another Verilator installation
+    return env
+
+
+def build_generator(args):
+    """Returns a string that changes whenever the generated programs could change."""
+    for path, what in ((args.riscv_dv / "files.f", "RISCV_DV"), (args.uvm / "src" / "uvm.sv", "UVM"),
+                       (args.verilator, "RISCV_DV_VERILATOR")):
+        if not path.exists():
+            raise RunError(f"{path} not found: set {what} (see docs/setup.md)")
+    env = tool_env(args)
+    version = must([args.verilator, "--version"], env=env).strip()
+    if VERILATOR_REV not in version:
+        raise RunError(f"{version} is not the pinned commit {VERILATOR_REV}; others may ignore constraints")
+
+    # Verilator solves the constraints with the z3 on PATH; another version gives other programs
+    if not shutil.which("z3"):
+        raise RunError("z3 not found on PATH: Verilator needs it to solve constraints")
+    z3 = must(["z3", "--version"]).strip()
+
+    # Rebuild when any input changed
+    digest = hashlib.sha256(" ".join([version, *VERILATE_FLAGS, RESEED_LINE]).encode())
+    inputs = [args.riscv_dv / "files.f", *USER_EXT.glob("*.sv*")]
+    for tree in (args.riscv_dv / "src", args.riscv_dv / "test", args.riscv_dv / "target" / "rv32i",
+                 args.uvm / "src"):
+        inputs += [p for p in tree.rglob("*") if p.is_file()]
+    for path in sorted(inputs):
+        digest.update(str(path).encode() + path.read_bytes())
+    stamp = GEN_DIR / "inputs.sha256"
+    program_key = f"{digest.hexdigest()} {z3}"
+    if GENERATOR.exists() and stamp.exists() and stamp.read_text() == digest.hexdigest():
+        return program_key
+
+    print("building the riscv-dv generator (a minute or two, only when its sources change) ...", flush=True)
+    GEN_DIR.mkdir(parents=True, exist_ok=True)
+    stamp.unlink(missing_ok=True)
+    source = (args.riscv_dv / "src" / COPY_FILE).read_text()
+    if source.count(COPY_LINE) != COPY_COUNT:
+        raise RunError(f"riscv-dv {COPY_FILE} changed: check whether the reseed fix is still needed")
+    patched = GEN_DIR / "patched"
+    (patched / COPY_FILE).parent.mkdir(parents=True, exist_ok=True)
+    (patched / COPY_FILE).write_text(source.replace(COPY_LINE, COPY_LINE + RESEED_LINE))
+
+    jobs = str(args.jobs)
+    uvm = args.uvm / "src"
+    log = GEN_DIR / "build.log"
+    # These two directories come first, so their files are used instead of riscv-dv's
+    rc, _ = run([args.verilator, *VERILATE_FLAGS, "-Mdir", GEN_DIR, "-o", GENERATOR.name, "-j", jobs,
+                 f"+incdir+{patched}", f"+incdir+{USER_EXT}", uvm / "uvm.sv", uvm / "dpi" / "uvm_dpi.cc", "-f", "files.f",
+                 f"+incdir+{uvm}", f"+incdir+{args.riscv_dv / 'target' / 'rv32i'}"],
+                log, timeout=600, cwd=args.riscv_dv, env=env)
+    if rc != 0:
+        raise RunError(f"verilator failed, see {log.relative_to(ROOT)}")
+    # -O0: the C++ compile time matters more than the 2 s run time of the generator
+    rc, _ = run(["make", "-C", GEN_DIR, "-j", jobs, "-f", "Vriscv_instr_gen_tb_top.mk", "OPT_FAST=-O0",
+                 "OPT_SLOW=-O0", "OPT_GLOBAL=-O1", *(["OBJCACHE=ccache"] if shutil.which("ccache") else [])],
+                log, timeout=1800, env=env)
+    if rc != 0:
+        raise RunError(f"compiling the generator failed, see {log.relative_to(ROOT)}")
+    stamp.write_text(digest.hexdigest())
+    return program_key
+
+
+def generate(args, seed, base):
+    """Write <base>.S, or keep it if it is what the generator would write again."""
+    log, source, stamp = Path(f"{base}.gen.log"), Path(f"{base}.S"), Path(f"{base}.S.sha256")
+    streams = [f"+directed_instr_{i}={name},{ratio}" for i, (name, ratio) in enumerate(STREAMS)]
+
+    def key():  # includes the program itself, so an edited file is generated again
+        inputs = " ".join([args.program_key, *GEN_OPTIONS, *streams, str(seed)])
+        return hashlib.sha256(inputs.encode() + source.read_bytes()).hexdigest()
+
+    if source.exists() and stamp.exists() and stamp.read_text() == key():
+        return
+    source.unlink(missing_ok=True)
+    out = base.parent / "gen"   # riscv-dv appends _<test index>
+    rc, text = run([GENERATOR, *GEN_OPTIONS, *streams, f"+asm_file_name={out}", f"+verilator+seed+{seed}"],
+                   log, cwd=base.parent, env=tool_env(args))
+    asm = base.parent / "gen_0.S"
+    # Not only the exit code: after a constraint failure the program may exist but be wrong
+    bad = [line for line in text.splitlines() if line.startswith(("UVM_FATAL", "UVM_ERROR", "%Error"))
+           and not line.endswith(":    0")]
+    if rc != 0 or bad or not asm.exists():
+        raise RunError(f"generator failed: {bad[0] if bad else f'exit code {rc}'}, see {log.relative_to(ROOT)}")
+    asm.replace(source)
+    stamp.write_text(key())
+
+
+# ------------------------------------------------------------------ One seed
+def reads(insn):
+    """Registers read by an RV32I instruction."""
+    opcode, rs1, rs2 = insn & 0x7F, insn >> 15 & 31, insn >> 20 & 31
+    if opcode in (0x33, 0x23, 0x63):              # OP, STORE, BRANCH
+        return {rs1, rs2}
+    return {rs1} if opcode in (0x13, 0x03, 0x67) else set()  # OP-IMM, LOAD, JALR
+
+
+def count_situations(ref, image):
+    """image: the program as a list of words. The jump behind a taken branch never retires, so it is
+    not in the trace and has to be read from there."""
+    counts = dict.fromkeys(SITUATIONS, 0)
+    for r, following in zip(ref, ref[1:]):
+        opcode = r.insn & 0x7F
+        if opcode == 0x03 and r.rd and r.rd in reads(following.insn):
+            counts["load-use"] += 1
+        if opcode == 0x63 and following.pc != r.pc + 4:
+            behind = image[(r.pc + 4 - MEM_BASE) // 4] & 0x7F
+            counts["br+jal"] += behind == 0x6F
+            counts["br+jalr"] += behind == 0x67
+    return counts
+
+
+def check_variety(text):
+    """The instructions must differ from each other, see COPY_LINE."""
+    # slti, sltiu, xori, ori, andi: the immediate is random. addi also comes from la and li.
+    imms = [w >> 20 for w in text if w & 0x7F == 0x13 and w >> 12 & 7 in (2, 3, 4, 6, 7)]
+    if not imms or len(set(imms)) < len(imms) / 2:
+        raise RunError(f"only {len(set(imms))} different immediates in {len(imms)} instructions: "
+                       "the generator is not random")
+
+
+def max_cycles(ref):
+    # The worst instruction costs 4 cycles (taken branch); more means that the core is stuck
+    return 4 * len(ref) + 100
+
+
+def run_seed(args, seed):
+    base = WORK / f"seed_{seed}" / "test"
+    base.parent.mkdir(parents=True, exist_ok=True)
+    for ext in ("elf", "img", "dut.trace", "spike.trace"):
+        Path(f"{base}.{ext}").unlink(missing_ok=True)  # an earlier result must not be compared
+    try:
+        generate(args, seed, base)
+        # -mno-relax: relaxation would change the instructions that riscv-dv chose
+        must([f"{args.prefix}-gcc", "-march=rv32i", "-mabi=ilp32", "-mno-relax", "-static", "-nostdlib",
+              "-nostartfiles", "-I", USER_EXT, "-T", args.riscv_dv / "scripts" / "link.ld",
+              "-Wl,--no-warn-rwx-segments", f"{base}.S", "-o", f"{base}.elf"])
+        tohost = cosim.make_image(args.prefix, base, ("tohost",))["tohost"]
+        image = [int(word, 16) for word in Path(f"{base}.img").read_text().split()]
+        check_variety(image[:(tohost - MEM_BASE) // 4])  # tohost is the first section after .text
+
+        cosim.run_spike(args.spike, base, MEM_ADDR_BITS, MAX_INSNS)
+        ref = ct.cut_spike(ct.parse_file(f"{base}.spike.trace"), MEM_BASE, tohost)
+        if len(ref) < MIN_INSNS:
+            raise RunError(f"only {len(ref)} instructions retired, expected at least {MIN_INSNS}")
+        cosim.run_dut(VVP, base, tohost, max_cycles(ref))
+        dut = ct.parse_file(f"{base}.dut.trace")
+    except (RunError, ct.TraceError, OSError, ValueError) as e:
+        return Result(seed, error=str(e))
+    at = ct.first_mismatch(dut, ref)
+    return Result(seed, len(ref), count_situations(ref, image), at, (dut, ref) if at is not None else None, tohost)
+
+
+# ------------------------------------------------------------------ Mutants
+def run_mutants(args, results):
+    """Run every mutant on the programs until one shows a mismatch."""
+    import run_mutants as rm
+    from mutants import MUTANTS
+
+    refs = {}
+    for r in results:
+        ref = ct.parse_file(WORK / f"seed_{r.seed}" / "test.spike.trace")
+        refs[r.seed] = ct.cut_spike(ref, MEM_BASE, r.tohost)
+
+    def run_one(m):
+        work = WORK / "mutants" / m["id"]
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir(parents=True)
+        shutil.copytree(ROOT / "rtl", work / "rtl")
+        try:
+            rm.apply_edits(work, m["edits"])
+            cosim.build_tb(work / "tb.vvp", MEM_ADDR_BITS, work / "rtl")
+            for r in results:
+                trace = work / "dut.trace"
+                cosim.run_dut(work / "tb.vvp", WORK / f"seed_{r.seed}" / "test", r.tohost,
+                              max_cycles(refs[r.seed]), trace=trace)
+                try:
+                    dut = ct.parse_file(trace)
+                except ct.TraceError:
+                    dut = []  # nothing retired
+                at = ct.first_mismatch(dut, refs[r.seed])
+                if at is not None:
+                    return m, f"seed {r.seed}, instruction {at}", True
+        except (RunError, ValueError, OSError) as e:
+            return m, f"ERROR: {e}", False
+        return m, None, "random_misses" in m or m["expect"] == "survives"
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        outcomes = list(pool.map(run_one, MUTANTS))
+
+    print(f"\n{'mutant':<28}{'found by':<30}")
+    for m, found, _ in outcomes:
+        print(f"{m['id']:<28}{found or 'NOT FOUND: ' + m.get('random_misses', m.get('note', m['desc']))}")
+    found = sum(1 for _, f, ok in outcomes if f and ok)
+    bad = [m["id"] for m, _, ok in outcomes if not ok]
+    # A mutant listed as missed but found: the list is out of date
+    stale = [m["id"] for m, f, ok in outcomes if f and ok and ("random_misses" in m or m["expect"] == "survives")]
+    print(f"\n{found}/{len(outcomes)} mutants found by {len(results)} random programs")
+    if bad:
+        print(f"missed without a reason in mutants.py: {', '.join(bad)}")
+    if stale:
+        print(f"found, but listed as not findable in mutants.py: {', '.join(stale)}")
+    return not bad and not stale
+
+
+# ------------------------------------------------------------------ Main
+def seed_arg(text):
+    seed = int(text)
+    if not 0 < seed < 2**31:  # Verilator picks a random seed for 0
+        raise argparse.ArgumentTypeError("a seed must be between 1 and 2147483647")
+    return seed
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("seeds", nargs="*", type=seed_arg, help="run these seeds (default: 1 to 8)")
+    ap.add_argument("--new", type=int, default=0, metavar="N", help="run N new random seeds instead")
+    ap.add_argument("--mutants", action="store_true", help="also run the mutants on these programs")
+    ap.add_argument("--riscv-dv", type=Path, required=True, help="riscv-dv checkout")
+    ap.add_argument("--uvm", type=Path, required=True, help="uvm-verilator checkout")
+    ap.add_argument("--verilator", type=Path, required=True, help=f"Verilator at commit {VERILATOR_REV}")
+    ap.add_argument("--spike", default="spike")
+    ap.add_argument("--prefix", default="riscv32-unknown-elf", help="toolchain prefix")
+    ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
+    args = ap.parse_args()
+    if args.seeds and args.new:
+        ap.error("give seeds or --new, not both")
+    if args.new < 0:
+        ap.error("--new needs a positive number")
+    args.riscv_dv, args.uvm = args.riscv_dv.resolve(), args.uvm.resolve()
+    seeds = random.sample(range(1, 2**31), args.new) if args.new else list(dict.fromkeys(args.seeds or DEFAULT_SEEDS))
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    try:
+        args.program_key = build_generator(args)
+        cosim.build_tb(VVP, MEM_ADDR_BITS)
+    except RunError as e:
+        sys.exit(str(e))
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = list(pool.map(lambda seed: run_seed(args, seed), seeds))
+
+    print(f"{'seed':<12}{'insns':>7}" + "".join(f"{s:>10}" for s in SITUATIONS) + "  trace")
+    for r in results:
+        if r.error:
+            print(f"{r.seed:<12}ERROR: {r.error}")
+        else:
+            print(f"{r.seed:<12}{r.insns:>7}" + "".join(f"{r.counts[s]:>10}" for s in SITUATIONS)
+                  + ("  match" if r.mismatch_at is None else "  MISMATCH"))
+
+    failed = [r for r in results if not r.ok]
+    for r in [r for r in failed if r.detail][:SHOW]:
+        print(f"\n--- seed {r.seed}")
+        ct.report(r.mismatch_at, *r.detail, ct.load_disassembly(WORK / f"seed_{r.seed}" / "test.lst"))
+
+    total = {s: sum(r.counts[s] for r in results if r.counts) for s in SITUATIONS}
+    print(f"\n{len(results) - len(failed)}/{len(results)} programs match, {sum(r.insns for r in results)} instructions, "
+          + ", ".join(f"{n} {s}" for s, n in total.items()) + f". Files: {WORK.relative_to(ROOT)}/seed_*/")
+    ok = not failed
+    if failed:
+        print("rerun the failing seeds: make random SEEDS=\"" + " ".join(str(r.seed) for r in failed) + "\"")
+    missing = [s for s, n in total.items() if n == 0]
+    if missing:
+        ok = False
+        print(f"the programs contain no {', '.join(missing)}: the regression does not test what it should")
+
+    if args.mutants:
+        if ok:
+            ok = run_mutants(args, results)
+        else:
+            print("mutants not run: the unmutated design must match first")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

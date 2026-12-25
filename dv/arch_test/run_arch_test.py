@@ -18,8 +18,6 @@ Usage: run_arch_test.py --suite <riscv-arch-test checkout> [--spike PATH] [--pre
 
 import argparse
 import os
-import struct
-import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -30,10 +28,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "dv" / "compare"))
 import compare_trace as ct  # noqa: E402
+import cosim  # noqa: E402
+from cosim import MEM_BASE, RunError, must  # noqa: E402
 
 WORK = ROOT / "build" / "arch_test"
-RTL = [ROOT / "rtl" / f for f in ("cpu.v", "alu.v", "register_file.v", "memory.v")]
-TB = ROOT / "dv" / "tb" / "tb_firmware.v"
 VVP = WORK / "tb_firmware.vvp"
 
 # Directories under riscv-test-suite/rv32i_m, and which tests to take from each
@@ -45,17 +43,11 @@ SOURCES = [
 ]
 EXPECTED_TESTS = 39  # 38 + 1, at riscv-arch-test commit 9bceaf5
 
-MEM_BASE = 0x80000000  # must match link.ld and tb_firmware.v
 MEM_ADDR_BITS = 21     # 2 MB, must match link.ld
 MAX_CYCLES = 200000    # DUT timeout
 MAX_INSNS = 100000     # Spike timeout, in instructions
-TIMEOUT_S = 120        # wall clock per command, in case a simulator hangs
 FILL = 0xDEADBEEF      # the tests pre-fill the signature with this
 SHOW = 3               # failing tests printed in detail
-
-
-class RunError(Exception):
-    """The test produced nothing that can be compared."""
 
 
 class Result(NamedTuple):
@@ -73,26 +65,6 @@ class Result(NamedTuple):
         return self.error is None and self.trace_at is None and self.sig_at is None
 
 
-def run(cmd, log=None):
-    """Run cmd, return (exit code, output). The output also goes to log, if given."""
-    try:
-        p = subprocess.run([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           text=True, timeout=TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        raise RunError(f"{Path(cmd[0]).name} still running after {TIMEOUT_S} s") from None
-    if log:
-        log.write_text(p.stdout)
-    return p.returncode, p.stdout
-
-
-def must(cmd):
-    rc, out = run(cmd)
-    if rc != 0:
-        errors = [line for line in out.splitlines() if "rror" in line] or out.splitlines() or ["no output"]
-        raise RunError(f"{Path(cmd[0]).name} failed: {errors[0]}")
-    return out
-
-
 def build(args, src, base):
     """Compile one test; write .elf, .lst and .img. Returns {symbol: address}."""
     elf = base.with_suffix(".elf")
@@ -101,24 +73,7 @@ def build(args, src, base):
     must([f"{args.prefix}-gcc", "-march=rv32i", "-mabi=ilp32", "-mno-relax", "-static", "-nostdlib",
           "-DXLEN=32", "-DTEST_CASE_1=True", "-T", HERE / "link.ld", "-Wl,--no-warn-rwx-segments",
           "-I", HERE, "-I", args.suite / "riscv-test-suite" / "env", src, "-o", elf])
-    base.with_suffix(".lst").write_text(must([f"{args.prefix}-objdump", "-d", elf]))
-    # The image ends where the program ends; memory.v leaves the rest of the memory at zero
-    binary = base.with_suffix(".bin")
-    must([f"{args.prefix}-objcopy", "-O", "binary", elf, binary])
-    data = binary.read_bytes()
-    data += bytes(-len(data) % 4)
-    base.with_suffix(".img").write_text("".join(f"{w:08x}\n" for (w,) in struct.iter_unpack("<I", data)))
-    binary.unlink()
-
-    symbols = {}
-    for line in must([f"{args.prefix}-nm", elf]).splitlines():
-        fields = line.split()
-        if len(fields) == 3:
-            symbols[fields[2]] = int(fields[0], 16)
-    for name in ("tohost", "begin_signature", "end_signature"):
-        if name not in symbols:
-            raise RunError(f"no symbol {name} in the ELF")
-    return symbols
+    return cosim.make_image(args.prefix, base, ("tohost", "begin_signature", "end_signature"))
 
 
 def read_signature(path, words, who):
@@ -143,13 +98,10 @@ def run_test(args, src):
         if words <= 0:
             raise RunError("the signature region is empty, nothing to compare")
 
-        # Exit codes are ignored: a run that stops early shows up in the trace or signature
-        run(["vvp", VVP, f"+firmware={base}.img", f"+tohost={sym['tohost']:x}", f"+max_cycles={MAX_CYCLES}",
-             "+trace", f"+signature={out['dut.sig']}", f"+sig_begin={begin:x}", f"+sig_end={end:x}"],
-            out["dut.trace"])
-        run([args.spike, "--isa=rv32i", f"-m0x{MEM_BASE:x}:{1 << MEM_ADDR_BITS}",
-             f"--instructions={MAX_INSNS}", "--log-commits",
-             f"+signature={out['spike.sig']}", "+signature-granularity=4", f"{base}.elf"], out["spike.trace"])
+        cosim.run_dut(VVP, base, sym["tohost"], MAX_CYCLES, f"+signature={out['dut.sig']}",
+                      f"+sig_begin={begin:x}", f"+sig_end={end:x}")
+        cosim.run_spike(args.spike, base, MEM_ADDR_BITS, MAX_INSNS,
+                        f"+signature={out['spike.sig']}", "+signature-granularity=4")
 
         ref = ct.cut_spike(ct.parse_file(out["spike.trace"]), MEM_BASE, sym["tohost"])
         dut = ct.parse_file(out["dut.trace"])
@@ -207,7 +159,7 @@ def main():
 
     WORK.mkdir(parents=True, exist_ok=True)
     try:
-        must(["iverilog", "-g2012", f"-Ptb_firmware.MEM_ADDR_BITS={MEM_ADDR_BITS}", "-o", VVP, *RTL, TB])
+        cosim.build_tb(VVP, MEM_ADDR_BITS)
     except RunError as e:
         sys.exit(str(e))
 
