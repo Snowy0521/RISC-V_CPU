@@ -63,6 +63,12 @@ def make_image(prefix, base, symbols):
     return found
 
 
+def max_cycles(insns):
+    """DUT timeout when the length of the run is known from Spike."""
+    # The worst instruction costs 4 cycles (taken branch); more means that the core is stuck
+    return 4 * insns + 100
+
+
 # Exit codes of both simulators are ignored: a run that stops early shows up in the comparison.
 
 def run_dut(vvp, base, tohost, max_cycles, *plusargs, trace=None):

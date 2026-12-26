@@ -13,7 +13,10 @@ A test passes only if both match. A missing, empty or short signature is an erro
 A full run also fails if the checkout does not contain exactly EXPECTED_TESTS tests.
 Exit code: 0 only if every selected test passes.
 
-Usage: run_arch_test.py --suite <riscv-arch-test checkout> [--spike PATH] [--prefix PREFIX] [test ...]
+--mutants also runs every mutant of dv/mutation/mutants.py on the same tests: which bugs would this
+suite have found?
+
+Usage: run_arch_test.py --suite <riscv-arch-test checkout> [--spike PATH] [--prefix PREFIX] [--mutants] [test ...]
 """
 
 import argparse
@@ -26,7 +29,7 @@ from typing import NamedTuple, Optional
 sys.dont_write_bytecode = True  # keep dv/compare/ free of __pycache__
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "dv" / "compare"))
+sys.path[:0] = [str(ROOT / "dv" / "compare"), str(ROOT / "dv" / "mutation")]
 import compare_trace as ct  # noqa: E402
 import cosim  # noqa: E402
 from cosim import MEM_BASE, RunError, must  # noqa: E402
@@ -61,6 +64,7 @@ class Result(NamedTuple):
     sig_at: Optional[int] = None         # index of the first signature mismatch
     sig_diffs: int = 0
     detail: Optional[tuple] = None       # (dut, ref, dut_sig, ref_sig, begin), only on a mismatch
+    sym: Optional[dict] = None
     error: Optional[str] = None
 
     @property
@@ -79,6 +83,11 @@ def build(args, src, base):
     return cosim.make_image(args.prefix, base, ("tohost", "begin_signature", "end_signature"))
 
 
+def signature_options(path, sym):
+    """Options that make tb_firmware.v write the signature to `path`."""
+    return f"+signature={path}", f"+sig_begin={sym['begin_signature']:x}", f"+sig_end={sym['end_signature']:x}"
+
+
 def run_test(args, test, src):
     base = WORK / test
     out = {k: WORK / f"{test}.{k}" for k in ("dut.trace", "spike.trace", "dut.sig", "spike.sig")}
@@ -91,8 +100,7 @@ def run_test(args, test, src):
         if words <= 0:
             raise RunError("the signature region is empty, nothing to compare")
 
-        cosim.run_dut(VVP, base, sym["tohost"], MAX_CYCLES, f"+signature={out['dut.sig']}",
-                      f"+sig_begin={begin:x}", f"+sig_end={end:x}")
+        cosim.run_dut(VVP, base, sym["tohost"], MAX_CYCLES, *signature_options(out["dut.sig"], sym))
         cosim.run_spike(args.spike, base, MEM_ADDR_BITS, MAX_INSNS,
                         f"+signature={out['spike.sig']}", "+signature-granularity=4")
 
@@ -113,7 +121,7 @@ def run_test(args, test, src):
     diffs = [i for i in range(words) if dut_sig[i] != ref_sig[i]]
     sig_at = diffs[0] if diffs else None
     detail = (dut, ref, dut_sig, ref_sig, begin) if diffs or trace_at is not None else None
-    return Result(test, len(ref), words, trace_at, sig_at, len(diffs), detail)
+    return Result(test, len(ref), words, trace_at, sig_at, len(diffs), detail, sym)
 
 
 def show_detail(r):
@@ -128,14 +136,47 @@ def show_detail(r):
         print(f"  DUT    {dut_sig[i]:08x}{'  (never written)' if dut_sig[i] == FILL else ''}")
 
 
+def run_mutants(args, results):
+    """Run every mutant on the tests until one shows a mismatch, in the trace or in the signature."""
+    import cosim_mutants
+
+    refs = {}
+    for r in sorted(results, key=lambda r: r.insns):  # short tests first: most mutants fail early
+        ref = ct.cut_spike(ct.parse_file(WORK / f"{r.test}.spike.trace"), MEM_BASE, r.sym["tohost"])
+        refs[r.test] = r.sym, ref, cosim.read_signature(WORK / f"{r.test}.spike.sig", r.words, "Spike")
+
+    def find(vvp, work):
+        trace, sig = work / "dut.trace", work / "dut.sig"
+        for test, (sym, ref, ref_sig) in refs.items():
+            sig.unlink(missing_ok=True)
+            cosim.run_dut(vvp, WORK / test, sym["tohost"], cosim.max_cycles(len(ref)),
+                          *signature_options(sig, sym), trace=trace)
+            try:
+                dut = ct.parse_file(trace)
+            except ct.TraceError:
+                dut = []  # nothing retired
+            at = ct.first_mismatch(dut, ref)
+            if at is not None:
+                return f"{test}, instruction {at}"
+            if cosim.read_signature(sig, len(ref_sig), "DUT") != ref_sig:
+                return f"{test}, signature"
+        return None
+
+    return cosim_mutants.run("arch", f"{len(results)} arch tests", find, WORK / "mutants",
+                             MEM_ADDR_BITS, os.cpu_count() or 1)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help="run only these tests, e.g. add-01")
     ap.add_argument("--suite", type=Path, required=True, help="riscv-arch-test checkout (framework 3.x)")
     ap.add_argument("--spike", default="spike")
     ap.add_argument("--prefix", default="riscv32-unknown-elf", help="toolchain prefix")
+    ap.add_argument("--mutants", action="store_true", help="also run the mutants on these tests")
     ap.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
     args = ap.parse_args()
+    if args.mutants and args.tests:
+        ap.error("--mutants needs all tests: the misses listed in mutants.py are for the whole suite")
 
     src_root = args.suite / "riscv-test-suite" / "rv32i_m"
     sources = {prefix + p.stem: p for subdir, pattern, prefix in SOURCES
@@ -176,7 +217,10 @@ def main():
     print(f"\n{len(results) - len(failed)}/{len(results)} passed. Files: {WORK.relative_to(ROOT)}/")
     if failed:
         print(f"failed: {', '.join(r.test for r in failed)}")
-    return 1 if failed else 0
+        if args.mutants:
+            print("mutants not run: the unmutated design must match first")
+        return 1
+    return 0 if not args.mutants or run_mutants(args, results) else 1
 
 
 if __name__ == "__main__":

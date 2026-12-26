@@ -53,6 +53,8 @@ def check_list(mutants):
             errors.append(f"{m['id']}: a killed mutant needs a killer (else accidental kills go unnoticed)")
         if m["expect"] == "survives" and not m.get("note"):
             errors.append(f"{m['id']}: a surviving mutant needs a note saying why")
+        for suite in set(m.get("misses", {})) - {"arch", "random"}:
+            errors.append(f"{m['id']}: unknown suite {suite!r} in misses")
         if "kind" in m and m["kind"] not in KINDS:
             errors.append(f"{m['id']}: unknown kind {m['kind']!r}; one of {', '.join(KINDS)}")
         num = re.match(r"m(\d+)", m["id"])  # m21a -> 21

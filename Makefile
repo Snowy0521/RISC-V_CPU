@@ -47,7 +47,7 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare arch-test random random-mutants check sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare arch-test arch-mutants random random-mutants check sim wave view-asm clean help
 
 all: test run-fw sim
 
@@ -130,6 +130,10 @@ compare: $(IMG)
 arch-test:
 	python3 dv/arch_test/run_arch_test.py --suite $(ARCH_TEST) --spike $(SPIKE) --prefix $(RISCV_PREFIX) $(TESTS)
 
+# Which mutants would riscv-arch-test have found? About a minute, so not part of `make check`.
+arch-mutants:
+	python3 dv/arch_test/run_arch_test.py --suite $(ARCH_TEST) --spike $(SPIKE) --prefix $(RISCV_PREFIX) --mutants
+
 # Random programs from riscv-dv on the core and on Spike. Fixed seeds by default; NEW=20 runs 20 new
 # seeds, SEEDS="3 17" runs these (a failing run prints its seeds).
 RUN_RANDOM = python3 dv/random/run_random.py --riscv-dv $(RISCV_DV) --uvm $(UVM) \
@@ -176,6 +180,7 @@ help:
 	@echo "make spike          run the same firmware ELF on Spike, the reference model: PASS/FAIL"
 	@echo "make compare        run the firmware on the core and on Spike, compare every retired instruction"
 	@echo "make arch-test      riscv-arch-test RV32I on the core and on Spike: compare trace and signature; TESTS=\"add-01\" for a subset"
+	@echo "make arch-mutants   the same tests on every mutant: which bugs does riscv-arch-test find?"
 	@echo "make random         random riscv-dv programs on the core and on Spike, compare trace and final memory; NEW=20 for new seeds, SEEDS=\"3 17\" to rerun"
 	@echo "make random-mutants the same programs on every mutant: which bugs does the random regression find?"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE) (waveform only, no PASS/FAIL)"

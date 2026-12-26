@@ -6,8 +6,8 @@
 | `make run-fw` | also `riscv32-unknown-elf-gcc` (or `riscv64-unknown-elf-gcc`) |
 | `make sim` | also `verilator`; `gtkwave` to view the waveform |
 | `make compare` | also [Spike](https://github.com/riscv-software-src/riscv-isa-sim), on `PATH` or in `~/tools/riscv/spike/bin/`, else `SPIKE=/path/to/spike` |
-| `make arch-test` | also the riscv-arch-test checkout below |
-| `make random` | also `z3` and the riscv-dv tools below |
+| `make arch-test`, `arch-mutants` | also the riscv-arch-test checkout below |
+| `make random`, `random-mutants` | also `z3` 4.15.5 and the riscv-dv tools below |
 
 The versions below are the ones the results in the README are for.
 
@@ -34,4 +34,6 @@ autoconf && ./configure --prefix=$HOME/tools/riscv/verilator-dv && make -j8 && m
 
 For other locations, pass `RISCV_DV=`, `UVM=` and `RISCV_DV_VERILATOR=`.
 
-This Verilator commit is the one riscv-dv's CI uses, and the script accepts no other: 5.053 builds the generator too, but ignores some constraints without a message.
+This Verilator commit is the one riscv-dv's CI uses, and the script accepts no other: 5.053 builds the generator too, but ignores some constraints without a message. The script also stops if the riscv-dv files it uses differ from commit `29bc7a3`.
+
+`z3` solves the constraints. Another version works, but may give other programs for the same seeds.

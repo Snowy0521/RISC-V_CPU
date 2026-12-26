@@ -10,7 +10,8 @@ Fields:
   killer  for killed mutants: text that must appear in the test output, so that the mutant
           is caught by the check written for it, not by accident
   note    for surviving mutants: why it is allowed to survive
-  random_misses  why `make random-mutants` cannot find it, for a mutant that `make test` kills
+  misses  for mutants that `make test` kills but another suite does not: {suite: why}.
+          suite is "arch" (make arch-mutants) or "random" (make random-mutants)
   kind    bug category from KINDS below; required for new mutants (number > KIND_REQUIRED_AFTER)
 
 When a known gap is closed by a new test, change its expect to "killed" and add a killer.
@@ -56,6 +57,8 @@ MEMWB_HIT_RS1 = "(mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 
 EXMEM_HIT_RS2 = EXMEM_HIT_RS1.replace("rs1", "rs2")
 MEMWB_HIT_RS2 = MEMWB_HIT_RS1.replace("rs1", "rs2")
 
+ONLY_CYCLES = "only costs cycles, the results are right; a comparison with Spike does not see time"
+
 MUTANTS = [
     dict(
         id="m1_no_writethrough",
@@ -77,6 +80,7 @@ MUTANTS = [
                 "        end else if (branch_condition_met) begin\n"
                 "            pc_next = ex_mem_pc_branch;\n")],
         expect="killed", killer="[FAIL] x31 branch target over jalr",
+        misses={"arch": "no jump directly behind a taken branch"},
     ),
     dict(
         id="m3_jalr_no_fwd",
@@ -85,6 +89,7 @@ MUTANTS = [
                 "jump_target_ex = (alu_a + id_ex_imm) & ~32'b1;",
                 "jump_target_ex = (id_ex_rs1_data + id_ex_imm) & ~32'b1;")],
         expect="killed", killer="[FAIL] x28 jalr target",
+        misses={"arch": "the JALR base is never written by one of the two instructions before"},
     ),
     dict(
         id="m4_x0_exmem_rs2",
@@ -161,6 +166,7 @@ MUTANTS = [
                 "assign stall = id_ex_valid && id_ex_mem_read_enable &&",
                 "assign stall = 1'b0 && id_ex_valid && id_ex_mem_read_enable &&")],
         expect="killed", killer="[FAIL] x10 load-use stall",
+        misses={"arch": "no load is followed directly by an instruction that uses it"},
     ),
     dict(
         id="m15_fwd_priority_rs1",
@@ -334,6 +340,7 @@ MUTANTS = [
                 "        end else if (branch_condition_met) begin\n"
                 "            pc_next = ex_mem_pc_branch;\n")],
         expect="killed", killer="[FAIL] mem[0xb8] branch target over jal",
+        misses={"arch": "no jump directly behind a taken branch"},
     ),
     dict(
         id="m37_rs2_not_gated",
@@ -342,7 +349,7 @@ MUTANTS = [
                 "assign rs2_addr = uses_rs2 ? if_id_instruction[24:20] : 5'd0;",
                 "assign rs2_addr = if_id_instruction[24:20];")],
         expect="killed", killer="[FAIL] stalls: addi imm[4:0] = lw rd",
-        random_misses="only costs cycles, the results are right; a trace comparison does not see time",
+        misses={"arch": ONLY_CYCLES, "random": ONLY_CYCLES},
     ),
     dict(
         id="m38_lhu_sign_extend",
@@ -366,5 +373,6 @@ MUTANTS = [
                (CPU, "ex_mem_valid <= id_ex_valid;", "ex_mem_valid <= id_ex_valid && !branch_condition_met;"),
                (CPU, ".mem_write(ex_mem_valid && ex_mem_mem_write_enable)", ".mem_write(ex_mem_mem_write_enable)")],
         expect="killed", killer="[FAIL] mem[0x64] blt taken", kind="pipeline",
+        misses={"arch": "no store directly behind a taken branch"},
     ),
 ]

@@ -64,6 +64,11 @@ COPY_LINE = "     instr_h = new instr_template[name];\n"
 COPY_COUNT = 3
 RESEED_LINE = "     instr_h.srandom($urandom());\n"
 
+# Another version of riscv-dv gives other programs for the same seeds. Compared by content and only
+# where this script uses it, so a branch that changes something else (pygen) is fine.
+RISCV_DV_REV = "29bc7a3"
+RISCV_DV_USED = ("files.f", "src", "test", "target/rv32i", "scripts/link.ld")
+
 DEFAULT_SEEDS = range(1, 9)
 MEM_ADDR_BITS = 21     # 2 MB, enough for the data and stack sections of riscv-dv
 MAX_INSNS = 50000      # Spike timeout, in instructions
@@ -118,12 +123,23 @@ def tool_env(args):
     return env
 
 
+def check_riscv_dv(path):
+    rc, out = run(["git", "-C", path, "diff", "--quiet", RISCV_DV_REV, "--", *RISCV_DV_USED])
+    if rc == 1:
+        raise RunError(f"{path} differs from riscv-dv commit {RISCV_DV_REV} in {', '.join(RISCV_DV_USED)}: "
+                       "the seeds would give other programs (see docs/setup.md)")
+    if rc != 0:
+        raise RunError(f"cannot compare {path} with riscv-dv commit {RISCV_DV_REV}: "
+                       f"{(out.splitlines() or ['git failed'])[0]}")
+
+
 def build_generator(args):
     """Returns a string that changes whenever the generated programs could change."""
     for path, what in ((args.riscv_dv / "files.f", "RISCV_DV"), (args.uvm / "src" / "uvm.sv", "UVM"),
                        (args.verilator, "RISCV_DV_VERILATOR")):
         if not path.exists():
             raise RunError(f"{path} not found: set {what} (see docs/setup.md)")
+    check_riscv_dv(args.riscv_dv)
     env = tool_env(args)
     version = must([args.verilator, "--version"], env=env).strip()
     if VERILATOR_REV not in version:
@@ -261,11 +277,6 @@ def report_memory(diffs, ref, dis):
         print("no store in the trace writes this word: a wrong address, or a store that should have been flushed")
 
 
-def max_cycles(ref):
-    # The worst instruction costs 4 cycles (taken branch); more means that the core is stuck
-    return 4 * len(ref) + 100
-
-
 def run_seed(args, seed):
     base = WORK / f"seed_{seed}" / "test"
     base.parent.mkdir(parents=True, exist_ok=True)
@@ -295,7 +306,7 @@ def run_seed(args, seed):
             raise RunError("the program changed nothing in memory, nothing to compare")
 
         dut_mem = Path(f"{base}.dut.mem")
-        cosim.run_dut(VVP, base, tohost, max_cycles(ref), *dump_memory(dut_mem, sym))
+        cosim.run_dut(VVP, base, tohost, cosim.max_cycles(len(ref)), *dump_memory(dut_mem, sym))
         dut = ct.parse_file(f"{base}.dut.trace")
         at = ct.first_mismatch(dut, ref)
         # Stopped before tohost, so there is no dump: the trace mismatch is the finding
@@ -310,8 +321,7 @@ def run_seed(args, seed):
 # ------------------------------------------------------------------ Mutants
 def run_mutants(args, results):
     """Run every mutant on the programs until one shows a mismatch, in the trace or in memory."""
-    import run_mutants as rm
-    from mutants import MUTANTS
+    import cosim_mutants
 
     refs = {}
     for r in results:
@@ -320,51 +330,27 @@ def run_mutants(args, results):
         mem = cosim.read_signature(Path(f"{base}.spike.mem"), (r.sym["_end"] - MEM_BASE) // 4, "Spike")
         refs[r.seed] = ref, mem
 
-    def run_one(m):
-        work = WORK / "mutants" / m["id"]
-        if work.exists():
-            shutil.rmtree(work)
-        work.mkdir(parents=True)
-        shutil.copytree(ROOT / "rtl", work / "rtl")
-        try:
-            rm.apply_edits(work, m["edits"])
-            cosim.build_tb(work / "tb.vvp", MEM_ADDR_BITS, work / "rtl")
-            for r in results:
-                ref, ref_mem = refs[r.seed]
-                trace, dut_mem = work / "dut.trace", work / "dut.mem"
-                dut_mem.unlink(missing_ok=True)
-                cosim.run_dut(work / "tb.vvp", WORK / f"seed_{r.seed}" / "test", r.sym["tohost"],
-                              max_cycles(ref), *dump_memory(dut_mem, r.sym), trace=trace)
-                try:
-                    dut = ct.parse_file(trace)
-                except ct.TraceError:
-                    dut = []  # nothing retired
-                at = ct.first_mismatch(dut, ref)
-                if at is not None:
-                    return m, f"seed {r.seed}, instruction {at}", True
-                diffs = compare_memory(dut_mem, ref_mem, r.sym)
-                if diffs:
-                    return m, f"seed {r.seed}, memory 0x{diffs[0][0]:08x}", True
-        except (RunError, ValueError, OSError) as e:
-            return m, f"ERROR: {e}", False
-        return m, None, "random_misses" in m or m["expect"] == "survives"
+    def find(vvp, work):
+        trace, dut_mem = work / "dut.trace", work / "dut.mem"
+        for r in results:
+            ref, ref_mem = refs[r.seed]
+            dut_mem.unlink(missing_ok=True)
+            cosim.run_dut(vvp, WORK / f"seed_{r.seed}" / "test", r.sym["tohost"], cosim.max_cycles(len(ref)),
+                          *dump_memory(dut_mem, r.sym), trace=trace)
+            try:
+                dut = ct.parse_file(trace)
+            except ct.TraceError:
+                dut = []  # nothing retired
+            at = ct.first_mismatch(dut, ref)
+            if at is not None:
+                return f"seed {r.seed}, instruction {at}"
+            diffs = compare_memory(dut_mem, ref_mem, r.sym)
+            if diffs:
+                return f"seed {r.seed}, memory 0x{diffs[0][0]:08x}"
+        return None
 
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        outcomes = list(pool.map(run_one, MUTANTS))
-
-    print(f"\n{'mutant':<28}{'found by':<30}")
-    for m, found, _ in outcomes:
-        print(f"{m['id']:<28}{found or 'NOT FOUND: ' + m.get('random_misses', m.get('note', m['desc']))}")
-    found = sum(1 for _, f, ok in outcomes if f and ok)
-    bad = [m["id"] for m, _, ok in outcomes if not ok]
-    # A mutant listed as missed but found: the list is out of date
-    stale = [m["id"] for m, f, ok in outcomes if f and ok and ("random_misses" in m or m["expect"] == "survives")]
-    print(f"\n{found}/{len(outcomes)} mutants found by {len(results)} random programs")
-    if bad:
-        print(f"missed without a reason in mutants.py: {', '.join(bad)}")
-    if stale:
-        print(f"found, but listed as not findable in mutants.py: {', '.join(stale)}")
-    return not bad and not stale
+    return cosim_mutants.run("random", f"{len(results)} random programs", find, WORK / "mutants",
+                             MEM_ADDR_BITS, args.jobs)
 
 
 # ------------------------------------------------------------------ Main

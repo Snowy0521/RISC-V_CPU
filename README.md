@@ -20,9 +20,9 @@ A 5-stage pipelined RV32I core in Verilog, written from scratch, and its verific
 
 | Tests | Injected bugs caught |
 |---|---|
-| Directed | 38 of 39 |
-| riscv-arch-test | 32 of 39 |
-| Random programs | 37 of 39 |
+| Directed (`make mutate`) | 38 of 39 |
+| riscv-arch-test (`make arch-mutants`) | 32 of 39 |
+| Random programs (`make random-mutants`) | 37 of 39 |
 
 The one bug that no test catches does not change the behavior of the core (equivalent mutant). riscv-arch-test misses pipeline hazards such as a missing load-use stall; the directed and random tests cover them.
 
