@@ -375,4 +375,38 @@ MUTANTS = [
         expect="killed", killer="[FAIL] mem[0x64] blt taken", kind="pipeline",
         misses={"arch": "no store directly behind a taken branch"},
     ),
+    dict(
+        id="m40_wrong_path_store_jump",
+        desc="like m39 for a jump: it only clears valid in ID/EX, and the memory write ignores valid",
+        edits=[(CPU, "end else if (stall || flush) begin", "end else if (stall || branch_condition_met) begin"),
+               (CPU, "id_ex_valid <= if_id_valid;", "id_ex_valid <= if_id_valid && !jump_taken_ex;"),
+               (CPU, ".mem_write(ex_mem_valid && ex_mem_mem_write_enable)", ".mem_write(ex_mem_mem_write_enable)")],
+        expect="killed", killer="[FAIL] mem[0xcc] wrong-path store behind jal", kind="pipeline",
+        misses={"arch": "no store directly behind a jump"},
+    ),
+    dict(
+        id="m41_wrong_path_store_second",
+        desc="like m39 for the second instruction behind a taken branch: only valid is cleared in ID/EX",
+        edits=[(CPU, "end else if (stall || flush) begin", "end else if (stall || jump_taken_ex) begin"),
+               (CPU, "id_ex_valid <= if_id_valid;", "id_ex_valid <= if_id_valid && !branch_condition_met;"),
+               (CPU, ".mem_write(ex_mem_valid && ex_mem_mem_write_enable)", ".mem_write(ex_mem_mem_write_enable)")],
+        expect="killed", killer="[FAIL] mem[0xd0] wrong-path store, second", kind="pipeline",
+        misses={"arch": "no store as the second instruction behind a taken branch"},
+    ),
+    dict(
+        id="m42_stall_over_branch_pc",
+        desc="PC select: a load-use stall wins over a taken branch, so the branch target is lost",
+        edits=[(CPU, "if (branch_condition_met) begin\n            pc_next = ex_mem_pc_branch;",
+                     "if (stall) begin\n            pc_next = pc;\n"
+                     "        end else if (branch_condition_met) begin\n            pc_next = ex_mem_pc_branch;")],
+        expect="killed", killer="[FAIL] mem[0xd4] load-use behind taken branch", kind="priority",
+        misses={"arch": "no load-use pair directly behind a taken branch"},
+    ),
+    dict(
+        id="m43_stall_over_flush",
+        desc="IF/ID: a load-use stall wins over the flush, so a wrong-path instruction survives",
+        edits=[(CPU, "if (reset || flush) begin", "if (reset || (flush && !stall)) begin")],
+        expect="killed", killer="[FAIL] mem[0xd4] load-use behind taken branch", kind="priority",
+        misses={"arch": "no load-use pair directly behind a taken branch"},
+    ),
 ]

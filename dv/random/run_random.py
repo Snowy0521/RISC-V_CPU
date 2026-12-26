@@ -15,7 +15,8 @@ The seed decides the program, so a failing seed reproduces the failure.
 The generator is built once under build/random/ and rebuilt when its sources change. Generating a
 program takes 10 to 20 s, so the programs are kept and reused while the generator, its options and
 the seed stay the same. The simulations always run.
-user_extension/ adds streams that riscv-dv does not have: a jump or a store right behind a branch.
+user_extension/ adds streams that riscv-dv does not have: a jump right behind a branch, and a
+memory access right behind a branch or a jump.
 
 A run fails if any program mismatches, does not halt or cannot be generated, and also if the
 programs did not contain the situations they are meant to create (see SITUATIONS): a regression
@@ -90,7 +91,7 @@ STREAMS = [
     ("riscv_jal_instr", 20),
     ("riscv_loop_instr", 10),                       # backward branches
     ("branch_then_jump_stream", 30),                # user_extension/
-    ("branch_then_store_stream", 30),               # user_extension/
+    ("redirect_then_mem_stream", 60),               # user_extension/
 ]
 
 VERILATE_FLAGS = ["--cc", "--exe", "--main", "--timing", "--vpi", "--top-module", "riscv_instr_gen_tb_top",
@@ -98,7 +99,7 @@ VERILATE_FLAGS = ["--cc", "--exe", "--main", "--timing", "--vpi", "--top-module"
                   "-Wno-SYMRSVDWORD"]
 
 # Situations that the programs must contain, counted in the Spike trace
-SITUATIONS = ("load-use", "br+jal", "br+jalr", "br+store")
+SITUATIONS = ("load-use", "br+jal", "br+jalr", "br+store", "br+load-use", "jump+store")
 
 
 class Result(NamedTuple):
@@ -228,18 +229,22 @@ def reads(insn):
 
 
 def count_situations(ref, image):
-    """image: the program as a list of words. The jump or store behind a taken branch never retires, so
-    it is not in the trace and has to be read from there."""
+    """image: the program as a list of words. The instructions behind a taken branch or a jump never
+    retire, so they are not in the trace and have to be read from there."""
     counts = dict.fromkeys(SITUATIONS, 0)
     for r, following in zip(ref, ref[1:]):
         opcode = r.insn & 0x7F
         if opcode == 0x03 and r.rd and r.rd in reads(following.insn):
             counts["load-use"] += 1
         if opcode == 0x63 and following.pc != r.pc + 4:
-            behind = image[(r.pc + 4 - MEM_BASE) // 4] & 0x7F
+            behind, second = image[(r.pc + 4 - MEM_BASE) // 4] & 0x7F, image[(r.pc + 8 - MEM_BASE) // 4]
+            loaded = image[(r.pc + 4 - MEM_BASE) // 4] >> 7 & 31
             counts["br+jal"] += behind == 0x6F
             counts["br+jalr"] += behind == 0x67
             counts["br+store"] += behind == 0x23
+            counts["br+load-use"] += behind == 0x03 and loaded != 0 and loaded in reads(second)
+        if opcode in (0x6F, 0x67):
+            counts["jump+store"] += image[(r.pc + 4 - MEM_BASE) // 4] & 0x7F == 0x23
     return counts
 
 
@@ -390,12 +395,12 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda seed: run_seed(args, seed), seeds))
 
-    print(f"{'seed':<12}{'insns':>7}" + "".join(f"{s:>10}" for s in SITUATIONS) + "  trace     memory")
+    print(f"{'seed':<12}{'insns':>7}" + "".join(f"{s:>13}" for s in SITUATIONS) + "  trace     memory")
     for r in results:
         if r.error:
             print(f"{r.seed:<12}ERROR: {r.error}")
         else:
-            print(f"{r.seed:<12}{r.insns:>7}" + "".join(f"{r.counts[s]:>10}" for s in SITUATIONS)
+            print(f"{r.seed:<12}{r.insns:>7}" + "".join(f"{r.counts[s]:>13}" for s in SITUATIONS)
                   + ("  match     " if r.mismatch_at is None else "  MISMATCH  ")
                   + ("none (stopped early)" if r.mem_diffs is None else "MISMATCH" if r.mem_diffs else "match"))
 

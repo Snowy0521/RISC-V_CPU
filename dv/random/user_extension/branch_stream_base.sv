@@ -1,4 +1,4 @@
-// Shared by the streams that put a chosen instruction right behind a branch.
+// Shared by the streams that put a chosen instruction right behind a branch or a jump.
 class branch_stream_base extends riscv_rand_instr_stream;
 
   `uvm_object_utils(branch_stream_base)
@@ -31,6 +31,36 @@ class branch_stream_base extends riscv_rand_instr_stream;
     branch.branch_assigned = 1'b1;  // keep this target, riscv-dv would pick a random one
     branch.comment = $sformatf("start %0s", get_name());
     instr_list.push_back(branch);
+  endfunction
+
+  // la <new register>, <symbol>. The random instructions after it do not overwrite the register.
+  function riscv_reg_t add_la(string symbol);
+    riscv_pseudo_instr la = riscv_pseudo_instr::type_id::create("la");
+    `DV_CHECK_RANDOMIZE_WITH_FATAL(la,
+      pseudo_instr_name == LA;
+      !(rd inside {cfg.reserved_regs, reserved_rd, ZERO});
+    )
+    la.imm_str = symbol;
+    instr_list.push_back(la);
+    reserved_rd = {reserved_rd, la.rd};
+    return la.rd;
+  endfunction
+
+  function void add_jal(string target);
+    riscv_instr jal = riscv_instr::get_instr(JAL);
+    `DV_CHECK_RANDOMIZE_WITH_FATAL(jal, !(rd inside {cfg.reserved_regs});)
+    jal.imm_str = target;
+    instr_list.push_back(jal);
+  endfunction
+
+  function void add_jalr(riscv_reg_t base, int offset);
+    riscv_instr jalr = riscv_instr::get_instr(JALR);
+    `DV_CHECK_RANDOMIZE_WITH_FATAL(jalr,
+      rs1 == base;
+      !(rd inside {cfg.reserved_regs});
+    )
+    jalr.imm_str = $sformatf("%0d", offset);
+    instr_list.push_back(jalr);
   endfunction
 
   // Call before set_label. atomic: riscv-dv must not insert anything between these instructions.

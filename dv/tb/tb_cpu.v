@@ -515,6 +515,24 @@ module tb_cpu;
         one_stall_pc = n_inst * 4;
         emit(ADD(29, 29, 0));         // reads x29 right after the load: exactly 1 stall
 
+        // Test 24: wrong-path stores must not write memory. They do not retire, so only memory shows them.
+        // A store directly behind a taken branch is covered by Test 20.
+        emit(ADDI(29, 0, 5));
+        emit(JAL(0, 8));
+        emit(SW(29, 'hCC, 0));        // wrong path: in ID when the jump is taken in EX
+        emit(BEQ(0, 0, 12));
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(SW(29, 'hD0, 0));        // wrong path: in ID when the branch is taken in MEM
+
+        // Test 25: stall and flush in the same cycle, the flush must win
+        // Branch in MEM, load in EX, its user in ID. If the stall wins for the PC, the target is lost
+        // and x29 = 5 + 16; if it wins for IF/ID, the user is not flushed and x29 = 5 + 1.
+        emit(BEQ(0, 0, 16));
+        emit(LW(29, 0, 0));           // wrong path
+        emit(ADDI(29, 29, 1));        // wrong path
+        emit(ADDI(29, 29, 16));       // wrong path
+        emit(SW(29, 'hD4, 0));        // branch target: mem[0xD4] = 5
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -529,6 +547,8 @@ module tb_cpu;
         uut.data_memory.mem['hC0/4] = 32'hDEAD_BEEF; // Test 21 store backgrounds
         uut.data_memory.mem['hC4/4] = 32'hDEAD_BEEF;
         uut.data_memory.mem['h9C/4] = 32'hDEAD_BEEF; // Test 22: expected 0, so the store must really happen
+        uut.data_memory.mem['hCC/4] = 32'hDEAD_BEEF; // Test 24: must stay
+        uut.data_memory.mem['hD0/4] = 32'hDEAD_BEEF;
     endtask
 
     task automatic check_results();
@@ -632,6 +652,11 @@ module tb_cpu;
         check_mem(32'hBC, 32'd29, "addi imm = lw rd");
         check(stalls_at_no_stall_pc,  0, "stalls: addi imm[4:0] = lw rd");
         check(stalls_at_one_stall_pc, 1, "stalls: real load-use");
+        // Test 24
+        check_mem(32'hCC, 32'hDEAD_BEEF, "wrong-path store behind jal");
+        check_mem(32'hD0, 32'hDEAD_BEEF, "wrong-path store, second");
+        // Test 25
+        check_mem(32'hD4, 32'h5, "load-use behind taken branch");
     endtask
 
     // ==================================== Main ====================================

@@ -12,21 +12,21 @@ A 5-stage pipelined RV32I core in Verilog, written from scratch, and its verific
 
 | Check | Result |
 |---|---|
-| Directed tests, full core | 76 of 76 checks pass |
+| Directed tests, full core | 79 of 79 checks pass |
 | [riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test), RV32I | 61 of 61 tests match Spike |
-| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 165,000 instructions |
+| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 175,000 instructions |
 
-**Mutation testing** measures how good the tests are: 39 bugs are injected into the RTL, one at a time.
+**Mutation testing** measures how good the tests are: 43 bugs are injected into the RTL, one at a time.
 
 | Tests | Injected bugs caught |
 |---|---|
-| Directed (`make mutate`) | 38 of 39 |
-| riscv-arch-test (`make arch-mutants`) | 32 of 39 |
-| Random programs (`make random-mutants`) | 37 of 39 |
+| Directed (`make mutate`) | 42 of 43 |
+| riscv-arch-test (`make arch-mutants`) | 32 of 43 |
+| Random programs (`make random-mutants`) | 41 of 43 |
 
 The one bug that no test catches does not change the behavior of the core (equivalent mutant). riscv-arch-test misses pipeline hazards such as a missing load-use stall; the directed and random tests cover them.
 
-riscv-dv never placed a jump or a store directly behind a taken branch. The [jump](dv/random/user_extension/branch_then_jump_stream.sv) competes with the branch for the PC; the [store](dv/random/user_extension/branch_then_store_stream.sv) must be flushed before it writes memory. I added an instruction stream for each case.
+riscv-dv never placed a jump, a store or a load-use pair directly behind a taken branch. I added two instruction streams: a [jump behind a branch](dv/random/user_extension/branch_then_jump_stream.sv), where both compete for the PC, and a [memory access behind a branch or jump](dv/random/user_extension/redirect_then_mem_stream.sv), where a store must be flushed before it writes memory and a flush must win over a load-use stall.
 
 ## Run
 

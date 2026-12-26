@@ -31,41 +31,20 @@ class branch_then_jump_stream extends branch_stream_base;
     bit use_jalr = $urandom_range(0, 1);
     int k = $urandom_range(0, 2047) - 1024;
     int odd = $urandom_range(0, 1);
-    riscv_pseudo_instr la;
-    riscv_instr jump;
+    riscv_reg_t base;
     int branch_target_idx;
 
     instr_list.delete();
+    reserved_rd.delete();
     setup_allowed_instr(.no_branch(1), .no_load_store(1));
 
-    if (use_jalr) begin
-      la = riscv_pseudo_instr::type_id::create("la");
-      `DV_CHECK_RANDOMIZE_WITH_FATAL(la,
-        pseudo_instr_name == LA;
-        rd != ZERO;
-        !(rd inside {cfg.reserved_regs});
-      )
-      la.imm_str = $sformatf("%0s-(%0d)", jump_target, k);
-      instr_list.push_back(la);
-      reserved_rd = {la.rd};  // the random instructions must not overwrite the base
-    end
+    if (use_jalr) base = add_la($sformatf("%0s-(%0d)", jump_target, k));
     add_random($urandom_range(0, 2));
 
     add_branch(branch_target, .always_taken($urandom_range(0, 3) != 0));
 
-    if (use_jalr) begin
-      jump = riscv_instr::get_instr(JALR);
-      `DV_CHECK_RANDOMIZE_WITH_FATAL(jump,
-        rs1 == la.rd;
-        !(rd inside {cfg.reserved_regs});
-      )
-      jump.imm_str = $sformatf("%0d", k + odd);
-    end else begin
-      jump = riscv_instr::get_instr(JAL);
-      `DV_CHECK_RANDOMIZE_WITH_FATAL(jump, !(rd inside {cfg.reserved_regs});)
-      jump.imm_str = jump_target;
-    end
-    instr_list.push_back(jump);
+    if (use_jalr) add_jalr(base, k + odd);
+    else add_jal(jump_target);
 
     add_random($urandom_range(0, 3));
     branch_target_idx = instr_list.size();
