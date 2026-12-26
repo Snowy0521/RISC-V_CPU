@@ -35,11 +35,11 @@ def main():
     if not names or any(set(hits[s]) != set(names) for s in SUITES):
         sys.exit("the coverage files have no bins, or not the same ones: run `make cov`")
 
-    print(f"{'cycles in each bin':<36}" + "".join(f"{s:>11}" for s in SUITES))
+    print(f"{'cycles in each bin':<40}" + "".join(f"{s:>11}" for s in SUITES))
     for n in names:
-        print(f"{n:<36}" + "".join(f"{hits[s][n] or '-':>11}" for s in SUITES))
+        print(f"{n:<40}" + "".join(f"{hits[s][n] or '-':>11}" for s in SUITES))
     covered = [f"{sum(hits[s][n] > 0 for n in names)}/{len(names)}" for s in SUITES]
-    print(f"{'bins covered':<36}" + "".join(f"{c:>11}" for c in covered))
+    print(f"{'bins covered':<40}" + "".join(f"{c:>11}" for c in covered))
 
     holes = [n for n in names if not any(hits[s][n] for s in SUITES)]
     print(f"\nfunctional coverage: {len(names) - len(holes)}/{len(names)} bins ({100 * (1 - len(holes) / len(names)):.1f}%)"

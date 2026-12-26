@@ -481,4 +481,25 @@ MUTANTS = [
         edits=[(CPU, "case (forward_b)", "case (forward_a != 2'b00 ? 2'b00 : forward_b)")],
         expect="killed", killer="[FAIL] mem[0xd8] forward EX/MEM + EX/MEM", kind="pipeline",
     ),
+    dict(
+        id="m52_bne_as_beq",
+        desc="branch: BNE is taken if the operands are equal, like BEQ",
+        edits=[(CPU, "3'b001: branch_condition_met = ~ex_mem_zero;", "3'b001: branch_condition_met = ex_mem_zero;")],
+        expect="killed", killer="[FAIL] mem[0xe8] bne equal not taken", kind="decode",
+    ),
+    dict(
+        id="m53_ori_as_xori",
+        desc="ALU control: ORI computes XOR, OR is right",
+        edits=[(CPU, "3'b110: alu_control = 4'b0001; // OR",
+                     "3'b110: alu_control = (id_ex_opcode == OPCODE_ARITH) ? 4'b0011 : 4'b0001; // OR")],
+        expect="killed", killer="[FAIL] mem[0x104] ori", kind="decode",
+    ),
+    dict(
+        id="m54_fence_writes_rd",
+        desc="decoder: FENCE writes the reserved rd field instead of ignoring it",
+        edits=[(CPU, "                default: begin\n                end\n",
+                     "                default: begin\n                    reg_write_enable = 1'b1;\n                end\n")],
+        expect="killed", killer="[FAIL] mem[0x10c] fence does not write rd", kind="decode",
+        misses={"arch": "every fence has rd = x0", "random": "riscv-dv runs with +no_fence=1"},
+    ),
 ]

@@ -141,12 +141,13 @@ module tb_cpu;
         return {7'b0100000, i[4:0], rs1, 3'b101, rd, 7'b0010011};
     endfunction
 
-    // Compare branches: same encoding as BEQ, different funct3
+    // The other branches: same encoding as BEQ, different funct3
     function automatic logic [31:0] b_type(input logic [2:0] funct3, input logic [4:0] rs1, rs2, input int offset);
         logic [31:0] i;
         i = offset;
         return {i[12], i[10:5], rs2, rs1, funct3, i[4:1], i[11], 7'b1100011};
     endfunction
+    function automatic logic [31:0] BNE (input logic [4:0] rs1, rs2, input int offset); return b_type(3'b001, rs1, rs2, offset); endfunction
     function automatic logic [31:0] BLT (input logic [4:0] rs1, rs2, input int offset); return b_type(3'b100, rs1, rs2, offset); endfunction
     function automatic logic [31:0] BGE (input logic [4:0] rs1, rs2, input int offset); return b_type(3'b101, rs1, rs2, offset); endfunction
     function automatic logic [31:0] BLTU(input logic [4:0] rs1, rs2, input int offset); return b_type(3'b110, rs1, rs2, offset); endfunction
@@ -155,7 +156,7 @@ module tb_cpu;
     function automatic logic [31:0] SLT (input logic [4:0] rd, rs1, rs2); return r_type(7'b0000000, rs2, rs1, 3'b010, rd); endfunction
     function automatic logic [31:0] SLTU(input logic [4:0] rd, rs1, rs2); return r_type(7'b0000000, rs2, rs1, 3'b011, rd); endfunction
 
-    // slti / sltiu rd, rs1, imm (the immediate is sign-extended for both)
+    // slti / sltiu / ori / andi rd, rs1, imm (the immediate is sign-extended for all of them)
     function automatic logic [31:0] i_alu(input logic [2:0] funct3, input logic [4:0] rd, rs1, input int imm);
         logic [31:0] i;
         i = imm;
@@ -163,6 +164,11 @@ module tb_cpu;
     endfunction
     function automatic logic [31:0] SLTI (input logic [4:0] rd, rs1, input int imm); return i_alu(3'b010, rd, rs1, imm); endfunction
     function automatic logic [31:0] SLTIU(input logic [4:0] rd, rs1, input int imm); return i_alu(3'b011, rd, rs1, imm); endfunction
+    function automatic logic [31:0] ORI  (input logic [4:0] rd, rs1, input int imm); return i_alu(3'b110, rd, rs1, imm); endfunction
+    function automatic logic [31:0] ANDI (input logic [4:0] rd, rs1, input int imm); return i_alu(3'b111, rd, rs1, imm); endfunction
+
+    // fence iorw, iorw, with any value in the reserved rd field
+    function automatic logic [31:0] FENCE(input logic [4:0] rd); return {12'h0FF, 5'd0, 3'b000, rd, 7'b0001111}; endfunction
 
     // ==================================== Helpers ====================================
     int n_inst = 0; // Number of instructions emitted so far
@@ -552,6 +558,35 @@ module tb_cpu;
         emit(ADD(29, 29, 29));        // rs1 and rs2 from MEM/WB
         emit(SW(29, 'hE4, 0));        // mem[0xE4] = 8 + 8 = 16
 
+        // Test 27: the branches that cg_branch in dv/cov/cpu_cov.sv found missing (no BNE at all).
+        // x1 = 1, x2 = 2. As in Test 20: memory stays 0 if taken, becomes 1 if not taken.
+        emit(ADDI(29, 0, 1));
+        emit(BNE(1, 1, 8));           // 1 != 1: not taken
+        emit(SW(29, 'hE8, 0));        // mem[0xE8] = 1 only if not taken
+        emit(BNE(1, 2, 8));           // 1 != 2: taken
+        emit(SW(29, 'hEC, 0));        // mem[0xEC] = 1 only if not taken
+        emit(BNE(2, 1, 8));           // 2 != 1: taken
+        emit(SW(29, 'hF0, 0));        // mem[0xF0] = 1 only if not taken
+        emit(BEQ(2, 1, 8));           // 2 == 1: not taken
+        emit(SW(29, 'hF4, 0));        // mem[0xF4] = 1 only if not taken
+        emit(BLT(2, 1, 8));           // 2 < 1: not taken
+        emit(SW(29, 'hF8, 0));        // mem[0xF8] = 1 only if not taken
+        emit(BGE(2, 1, 8));           // 2 >= 1: taken
+        emit(SW(29, 'hFC, 0));        // mem[0xFC] = 1 only if not taken
+        emit(BLTU(1, 1, 8));          // 1 < 1 unsigned: not taken
+        emit(SW(29, 'h100, 0));       // mem[0x100] = 1 only if not taken
+
+        // Test 28: the instructions that cg_instruction in dv/cov/cpu_cov.sv found missing
+        // The immediate is sign-extended to 0xFFFFFFF0; OR, AND, XOR and ADD all give different results.
+        emit(ADDI(29, 0, 'h5A));
+        emit(ORI(11, 29, -16));
+        emit(SW(11, 'h104, 0));       // mem[0x104] = 0x5A | 0xFFFFFFF0 = 0xFFFFFFFA
+        emit(ANDI(11, 29, -16));
+        emit(SW(11, 'h108, 0));       // mem[0x108] = 0x5A & 0xFFFFFFF0 = 0x50
+        // The spec reserves the rd field of FENCE and says to ignore it: x29 must not be written
+        emit(FENCE(29));
+        emit(SW(29, 'h10C, 0));       // mem[0x10C] = x29 = 0x5A
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -681,6 +716,18 @@ module tb_cpu;
         check_mem(32'hDC, 32'd7, "forward EX/MEM - MEM/WB");
         check_mem(32'hE0, -32'd8, "forward MEM/WB - EX/MEM");
         check_mem(32'hE4, 32'd16, "forward MEM/WB + MEM/WB");
+        // Test 27
+        check_mem(32'hE8, 32'h1, "bne equal not taken");
+        check_mem(32'hEC, 32'h0, "bne less taken");
+        check_mem(32'hF0, 32'h0, "bne greater taken");
+        check_mem(32'hF4, 32'h1, "beq greater not taken");
+        check_mem(32'hF8, 32'h1, "blt greater not taken");
+        check_mem(32'hFC, 32'h0, "bge greater taken");
+        check_mem(32'h100, 32'h1, "bltu equal not taken");
+        // Test 28
+        check_mem(32'h104, 32'hFFFF_FFFA, "ori");
+        check_mem(32'h108, 32'h50, "andi");
+        check_mem(32'h10C, 32'h5A, "fence does not write rd");
     endtask
 
     // ==================================== Main ====================================

@@ -11,7 +11,13 @@ module cpu_cov (
     input logic branch_condition_met, // the branch in MEM is taken
     input logic id_ex_valid,          // there is an instruction in EX, not a bubble
     input logic [1:0] forward_a,      // where EX takes rs1 and rs2 from
-    input logic [1:0] forward_b
+    input logic [1:0] forward_b,
+    input logic id_ex_branch,         // the instruction in EX is a conditional branch
+    input logic [2:0] id_ex_funct3,   // which one
+    input logic [31:0] alu_a_fwd,     // rs1 and rs2 in EX, after forwarding
+    input logic [31:0] alu_b_fwd,
+    input logic mem_wb_valid,         // the instruction in WB retires
+    input logic [31:0] mem_wb_instruction
 );
     // What wants to change the normal flow in this cycle. When two do, one must win.
     covergroup cg_control @(posedge clk iff !reset);
@@ -45,8 +51,89 @@ module cpu_cov (
         rs1_x_rs2: cross rs1, rs2;
     endgroup
 
+    // What each branch compares. Taken or not taken is not enough: a BGE that is really "greater than" is
+    // wrong only for equal operands, and a BLT that is really BLTU only if the two comparisons disagree.
+    logic less_signed, less_unsigned;
+    logic [1:0] order; // as the branch itself sees it: BLTU and BGEU have funct3[1] = 1
+    assign less_signed   = $signed(alu_a_fwd) < $signed(alu_b_fwd);
+    assign less_unsigned = alu_a_fwd < alu_b_fwd;
+    assign order = {alu_a_fwd == alu_b_fwd, id_ex_funct3[1] ? less_unsigned : less_signed};
+
+    covergroup cg_branch @(posedge clk iff !reset && id_ex_valid && id_ex_branch && !branch_condition_met);
+        branch: coverpoint id_ex_funct3 {
+            bins beq  = {3'b000};
+            bins bne  = {3'b001};
+            bins blt  = {3'b100};
+            bins bge  = {3'b101};
+            bins bltu = {3'b110};
+            bins bgeu = {3'b111};
+        }
+        order: coverpoint order {
+            bins greater = {2'b00};
+            bins less    = {2'b01};
+            bins equal   = {2'b10};
+        }
+        branch_x_order: cross branch, order;
+        // Signed and unsigned give different answers: the top bits of rs1 and rs2 differ
+        signs_differ: coverpoint id_ex_funct3 iff (less_signed != less_unsigned) {
+            bins blt  = {3'b100};
+            bins bge  = {3'b101};
+            bins bltu = {3'b110};
+            bins bgeu = {3'b111};
+        }
+    endgroup
+
+    // Every instruction of RV32I that the core supports (all but ECALL and EBREAK). Sampled in WB, because an
+    // instruction that gets there retires; in an earlier stage it may still be flushed.
+    // {instruction[30], funct3, opcode}. Bit 30 separates ADD/SUB and SRL/SRA; elsewhere it can be immediate.
+    // Bin names are in capitals because `and`, `or` and `xor` are keywords.
+    covergroup cg_instruction @(posedge clk iff !reset && mem_wb_valid);
+        instruction: coverpoint {mem_wb_instruction[30], mem_wb_instruction[14:12], mem_wb_instruction[6:0]} {
+            wildcard bins LUI   = {11'b?_???_0110111};
+            wildcard bins AUIPC = {11'b?_???_0010111};
+            wildcard bins JAL   = {11'b?_???_1101111};
+            wildcard bins JALR  = {11'b?_000_1100111};
+            wildcard bins BEQ   = {11'b?_000_1100011};
+            wildcard bins BNE   = {11'b?_001_1100011};
+            wildcard bins BLT   = {11'b?_100_1100011};
+            wildcard bins BGE   = {11'b?_101_1100011};
+            wildcard bins BLTU  = {11'b?_110_1100011};
+            wildcard bins BGEU  = {11'b?_111_1100011};
+            wildcard bins LB    = {11'b?_000_0000011};
+            wildcard bins LH    = {11'b?_001_0000011};
+            wildcard bins LW    = {11'b?_010_0000011};
+            wildcard bins LBU   = {11'b?_100_0000011};
+            wildcard bins LHU   = {11'b?_101_0000011};
+            wildcard bins SB    = {11'b?_000_0100011};
+            wildcard bins SH    = {11'b?_001_0100011};
+            wildcard bins SW    = {11'b?_010_0100011};
+            wildcard bins ADDI  = {11'b?_000_0010011};
+            wildcard bins SLTI  = {11'b?_010_0010011};
+            wildcard bins SLTIU = {11'b?_011_0010011};
+            wildcard bins XORI  = {11'b?_100_0010011};
+            wildcard bins ORI   = {11'b?_110_0010011};
+            wildcard bins ANDI  = {11'b?_111_0010011};
+            wildcard bins SLLI  = {11'b0_001_0010011};
+            wildcard bins SRLI  = {11'b0_101_0010011};
+            wildcard bins SRAI  = {11'b1_101_0010011};
+            wildcard bins ADD   = {11'b0_000_0110011};
+            wildcard bins SUB   = {11'b1_000_0110011};
+            wildcard bins SLL   = {11'b0_001_0110011};
+            wildcard bins SLT   = {11'b0_010_0110011};
+            wildcard bins SLTU  = {11'b0_011_0110011};
+            wildcard bins XOR   = {11'b0_100_0110011};
+            wildcard bins SRL   = {11'b0_101_0110011};
+            wildcard bins SRA   = {11'b1_101_0110011};
+            wildcard bins OR    = {11'b0_110_0110011};
+            wildcard bins AND   = {11'b0_111_0110011};
+            wildcard bins FENCE = {11'b?_000_0001111};
+        }
+    endgroup
+
     cg_control control_cov = new;
     cg_forward forward_cov = new;
+    cg_branch  branch_cov  = new;
+    cg_instruction instruction_cov = new;
 endmodule
 
 bind cpu cpu_cov cov (.*);
