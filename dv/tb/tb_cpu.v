@@ -243,6 +243,7 @@ module tb_cpu;
     logic [31:0] halt_pc;
     logic [31:0] auipc_pc; // Address of the Test 18 AUIPC, for its result check
     logic [31:0] jalr_pc; // Address of the Test 12 JALR, for its return address check
+    logic [31:0] saved_link; // Test 30: return address that the first instruction of a "function" stores
     logic [31:0] loaded_target; // Test 29: jump target that the JALR gets from a load
     logic        halted = 0;
     logic        pc_escaped = 0; // A PC past halt_pc retired: stop early, but still run check_results
@@ -612,6 +613,37 @@ module tb_cpu;
         loaded_target = n_inst * 4;
         emit(SW(2, 'h130, 0));        // jump target: mem[0x130] = 2
 
+        // Test 30: the return address of a jump, used by the first instruction at its target: distance 3, so the
+        // register file reads x29 in the cycle in which it is written. Real code: an empty function (ret), and a
+        // function that saves ra because it calls another one (sw ra). The other users are the rest of cg_depend.
+        emit(ADDI(29, 0, 'h700));     // stale value, as in Test 12
+        emit(JAL(29, 8));             // x29 = the next address
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(JALR(0, 29, 12));        // like ret, but 12 further: returning would go backwards, which ends the test
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(SW(2, 'h134, 0));        // jump target: mem[0x134] = 2
+        saved_link = (n_inst + 1) * 4;
+        emit(JAL(29, 8));
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(SW(29, 'h138, 0));       // mem[0x138] = x29
+        emit(JAL(29, 8));
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(LW(11, 'h138 - (n_inst - 1) * 4, 29)); // x29 = (n_inst - 1) * 4, so x11 = mem[0x138]
+        emit(SW(11, 'h13C, 0));       // mem[0x13C] = saved_link
+        emit(JAL(29, 8));
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(SW(2, 'h140 - (n_inst - 1) * 4, 29));  // mem[0x140] = 2
+        emit(ADDI(11, 0, (n_inst + 2) * 4)); // x11 = what the next JAL writes
+        emit(JAL(29, 8));
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(BEQ(29, 11, 8));         // taken
+        emit(SW(1, 'h144, 0));        // mem[0x144] = 1 only if not taken
+        emit(ADDI(11, 0, (n_inst + 2) * 4)); // the same with x29 in rs2
+        emit(JAL(29, 8));
+        emit(ADDI(27, 0, -1));        // skipped
+        emit(BEQ(11, 29, 8));         // taken
+        emit(SW(1, 'h148, 0));        // mem[0x148] = 1 only if not taken
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -763,6 +795,13 @@ module tb_cpu;
         check_mem(32'h128, 32'h0, "branch on a loaded rs1");
         check_mem(32'h12C, 32'h0, "branch on a loaded rs2");
         check_mem(32'h130, 32'h2, "jalr to a loaded address");
+        // Test 30
+        check_mem(32'h134, 32'h2, "jalr on a return address");
+        check_mem(32'h138, saved_link, "store a return address");
+        check_mem(32'h13C, saved_link, "load base = return address");
+        check_mem(32'h140, 32'h2, "store base = return address");
+        check_mem(32'h144, 32'h0, "branch on a return address, rs1");
+        check_mem(32'h148, 32'h0, "branch on a return address, rs2");
     endtask
 
     // ==================================== Main ====================================

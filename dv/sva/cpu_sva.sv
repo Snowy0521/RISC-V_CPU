@@ -55,11 +55,12 @@ module cpu_sva (
         else $error("memory write to 0x%h, but no store retires", $past(dmem_addr));
 
     // The instruction in ID waits for the load in EX, so IF and ID must not move, or an instruction is
-    // lost. A flush wins over the stall: then both are on the wrong path and must not be kept.
+    // lost. EX gets a bubble, or the waiting instruction is in ID and EX and executes twice. A flush wins over the stall: then both are on the wrong path and must not be kept.
     a_stall_holds: assert property (@(posedge clk) disable iff (reset)
-        stall && !flush |=> $stable(pc) &&
+        stall && !flush |=> $stable(pc) && !id_ex_valid &&
         $stable({if_id_valid, if_id_pc, if_id_pc_plus4, if_id_instruction}))
-        else $error("stall, but PC or IF/ID moved: pc 0x%h -> 0x%h", $past(pc), pc);
+        else $error("stall, but PC or IF/ID moved or EX got no bubble: pc 0x%h -> 0x%h, valid in EX = %b",
+                    $past(pc), pc, id_ex_valid);
 
     // The other half of a_stall_holds: was there a stall when one was needed? An instruction that reads the
     // result of the load in front of it has to wait one cycle, so it cannot retire in the very next cycle.

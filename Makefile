@@ -160,7 +160,7 @@ sva:
 	$(RUN_RANDOM)
 
 # Functional coverage: how often did each suite create the situations in dv/cov/cpu_cov.sv?
-# Fails if one of them never happened.
+# Fails if a suite misses one that it should have, see MISSES in dv/cov/report.py.
 cov: sva
 	python3 dv/cov/report.py
 

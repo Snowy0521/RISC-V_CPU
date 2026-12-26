@@ -12,17 +12,17 @@ A 5-stage pipelined RV32I core in Verilog, written from scratch, and its verific
 
 | Check | Result |
 |---|---|
-| Directed tests, full core | 98 of 98 checks pass |
+| Directed tests, full core | 104 of 104 checks pass |
 | [riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test), RV32I | 61 of 61 tests match Spike |
 | Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 190,000 instructions |
 
-**Mutation testing** measures how good the tests are: 58 bugs are injected into the RTL, one at a time.
+**Mutation testing** measures how good the tests are: 59 bugs are injected into the RTL, one at a time.
 
 | Tests | Injected bugs caught |
 |---|---|
-| Directed (`make mutate`) | 57 of 58 |
-| riscv-arch-test (`make arch-mutants`) | 40 of 58 |
-| Random programs (`make random-mutants`) | 55 of 58 |
+| Directed (`make mutate`) | 58 of 59 |
+| riscv-arch-test (`make arch-mutants`) | 40 of 59 |
+| Random programs (`make random-mutants`) | 56 of 59 |
 
 The one bug that no test catches does not change the behavior of the core (equivalent mutant). riscv-arch-test misses pipeline hazards such as a missing load-use stall. The directed and random tests catch all of these.
 
@@ -61,7 +61,7 @@ make check         # everything, before a commit
 
 ## Next
 
-- More [functional coverage](dv/cov/cpu_cov.sv); so far every instruction, stalls, jumps and taken branches in the same cycle, forwarding sources, and what each branch compares
+- More [functional coverage](dv/cov/cpu_cov.sv); so far every instruction, stalls, jumps and taken branches in the same cycle, forwarding sources, what each branch compares, and register dependencies (who reads, what wrote it, how far apart)
 - More [assertions](dv/sva/cpu_sva.sv) for the pipeline control logic; so far on stores, the load-use stall, taken branches, jumps and x0
 
 ## License

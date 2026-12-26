@@ -539,4 +539,12 @@ MUTANTS = [
         misses={"arch": "no load is followed directly by an instruction that uses it"},
         sva="a_load_use",
     ),
+    dict(
+        id="m59_stall_no_bubble",
+        desc="ID/EX gets no bubble in a load-use stall, so the waiting instruction executes twice",
+        edits=[(CPU, "end else if (stall || flush) begin", "end else if (flush) begin")],
+        expect="killed", killer="PC went backwards", kind="pipeline",
+        misses={"arch": "no load is followed directly by an instruction that uses it"},
+        sva="a_stall_holds",
+    ),
 ]
