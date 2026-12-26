@@ -35,7 +35,6 @@ import cosim  # noqa: E402
 from cosim import MEM_BASE, RunError, must  # noqa: E402
 
 WORK = ROOT / "build" / "arch_test"
-VVP = WORK / "tb_firmware.vvp"
 
 # (directory under riscv-test-suite/rv32i_m, which tests to take, prefix for the test name)
 SOURCES = [
@@ -100,7 +99,7 @@ def run_test(args, test, src):
         if words <= 0:
             raise RunError("the signature region is empty, nothing to compare")
 
-        cosim.run_dut(VVP, base, sym["tohost"], MAX_CYCLES, *signature_options(out["dut.sig"], sym))
+        cosim.run_dut(args.sim, base, sym["tohost"], MAX_CYCLES, *signature_options(out["dut.sig"], sym))
         cosim.run_spike(args.spike, base, MEM_ADDR_BITS, MAX_INSNS,
                         f"+signature={out['spike.sig']}", "+signature-granularity=4")
 
@@ -145,11 +144,11 @@ def run_mutants(args, results):
         ref = ct.cut_spike(ct.parse_file(WORK / f"{r.test}.spike.trace"), MEM_BASE, r.sym["tohost"])
         refs[r.test] = r.sym, ref, cosim.read_signature(WORK / f"{r.test}.spike.sig", r.words, "Spike")
 
-    def find(vvp, work):
+    def find(sim, work):
         trace, sig = work / "dut.trace", work / "dut.sig"
         for test, (sym, ref, ref_sig) in refs.items():
             sig.unlink(missing_ok=True)
-            cosim.run_dut(vvp, WORK / test, sym["tohost"], cosim.max_cycles(len(ref)),
+            cosim.run_dut(sim, WORK / test, sym["tohost"], cosim.max_cycles(len(ref)),
                           *signature_options(sig, sym), trace=trace)
             try:
                 dut = ct.parse_file(trace)
@@ -163,7 +162,7 @@ def run_mutants(args, results):
         return None
 
     return cosim_mutants.run("arch", f"{len(results)} arch tests", find, WORK / "mutants",
-                             MEM_ADDR_BITS, os.cpu_count() or 1)
+                             MEM_ADDR_BITS, os.cpu_count() or 1, args.sim.name)
 
 
 def main():
@@ -174,7 +173,9 @@ def main():
     ap.add_argument("--prefix", default="riscv32-unknown-elf", help="toolchain prefix")
     ap.add_argument("--mutants", action="store_true", help="also run the mutants on these tests")
     ap.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
+    ap.add_argument("--sva", action="store_true", help="simulate with Verilator and the assertions in dv/sva")
     args = ap.parse_args()
+    args.sim = WORK / ("tb_firmware.sva" if args.sva else "tb_firmware.vvp")
     if args.mutants and args.tests:
         ap.error("--mutants needs all tests: the misses listed in mutants.py are for the whole suite")
 
@@ -194,7 +195,7 @@ def main():
 
     WORK.mkdir(parents=True, exist_ok=True)
     try:
-        cosim.build_tb(VVP, MEM_ADDR_BITS)
+        cosim.build_tb(args.sim, MEM_ADDR_BITS)
     except RunError as e:
         sys.exit(str(e))
 

@@ -38,6 +38,7 @@ make mutate        # do the directed tests catch the injected bugs?
 make compare       # C firmware on the core and on Spike
 make arch-test     # riscv-arch-test on the core and on Spike
 make random        # random programs on the core and on Spike; NEW=20 for 20 new seeds
+make sva           # the same tests on Verilator, with SystemVerilog assertions
 make check         # everything, before a commit
 ```
 
@@ -60,7 +61,7 @@ make check         # everything, before a commit
 ## Next
 
 - Functional coverage
-- Assertions (SVA) for the pipeline control logic
+- More [assertions](dv/sva/cpu_sva.sv) for the pipeline control logic; so far one, on stores
 
 ## License
 

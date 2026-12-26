@@ -1,5 +1,7 @@
-"""Run one ELF on the core (tb_firmware.v on Icarus) and on Spike. Shared by dv/arch_test and dv/random."""
+"""Run one ELF on the core (tb_firmware.v on Icarus, or on Verilator with the
+assertions of dv/sva) and on Spike. Shared by dv/arch_test and dv/random."""
 
+import re
 import struct
 import subprocess
 from pathlib import Path
@@ -7,12 +9,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RTL = ("cpu.v", "alu.v", "register_file.v", "memory.v")
 TB = ROOT / "dv" / "tb" / "tb_firmware.v"
+SVA = ROOT / "dv" / "sva" / "cpu_sva.sv"
 MEM_BASE = 0x80000000  # must match tb_firmware.v and the linker scripts
 TIMEOUT_S = 120        # wall clock per command, in case a simulator hangs
 
 
 class RunError(Exception):
     """The test produced nothing that can be compared."""
+
+
+class AssertionFired(RunError):
+    """An assertion in dv/sva failed, which also stops the simulation."""
 
 
 def run(cmd, log=None, timeout=TIMEOUT_S, **kwargs):
@@ -35,9 +42,15 @@ def must(cmd, **kwargs):
     return out
 
 
-def build_tb(vvp, mem_addr_bits, rtl_dir=ROOT / "rtl"):
-    must(["iverilog", "-g2012", f"-Ptb_firmware.MEM_ADDR_BITS={mem_addr_bits}", "-o", vvp,
-          *[rtl_dir / f for f in RTL], TB])
+def build_tb(sim, mem_addr_bits, rtl_dir=ROOT / "rtl"):
+    """sim: <name>.vvp is built with Icarus, <name>.sva with Verilator and the assertions."""
+    sources = [*[rtl_dir / f for f in RTL], TB]
+    if sim.suffix == ".sva":
+        must(["verilator", "--binary", "--timing", "--assert", "-Wno-fatal", "-Wno-TIMESCALEMOD", "-j", "2",
+              "--top-module", "tb_firmware", f"-GMEM_ADDR_BITS={mem_addr_bits}",
+              "-Mdir", f"{sim}.obj", "-o", sim, *sources, SVA])
+    else:
+        must(["iverilog", "-g2012", f"-Ptb_firmware.MEM_ADDR_BITS={mem_addr_bits}", "-o", sim, *sources])
 
 
 def make_image(prefix, base, symbols):
@@ -71,10 +84,13 @@ def max_cycles(insns):
 
 # Exit codes of both simulators are ignored: a run that stops early shows up in the comparison.
 
-def run_dut(vvp, base, tohost, max_cycles, *plusargs, trace=None):
-    """The trace goes to <base>.dut.trace, or to `trace`."""
-    run(["vvp", vvp, f"+firmware={base}.img", f"+tohost={tohost:x}", f"+max_cycles={max_cycles}",
-         "+trace", *plusargs], trace or Path(f"{base}.dut.trace"))
+def run_dut(sim, base, tohost, max_cycles, *plusargs, trace=None):
+    """The trace goes to <base>.dut.trace, or to `trace`. Raises AssertionFired if an assertion fails."""
+    _, out = run([*(["vvp"] if sim.suffix == ".vvp" else []), sim, f"+firmware={base}.img", f"+tohost={tohost:x}",
+                  f"+max_cycles={max_cycles}", "+trace", *plusargs], trace or Path(f"{base}.dut.trace"))
+    fired = re.search(r"Assertion failed in \S*\.(\w+): (.*)", out)
+    if fired:
+        raise AssertionFired(f"assertion {fired[1]}: {fired[2]}")
 
 
 def run_spike(spike, base, mem_addr_bits, max_insns, *options):

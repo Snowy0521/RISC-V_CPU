@@ -49,7 +49,6 @@ from cosim import MEM_BASE, RunError, must, run  # noqa: E402
 WORK = ROOT / "build" / "random"
 GEN_DIR = WORK / "generator"
 GENERATOR = GEN_DIR / "Vuvm"
-VVP = WORK / "tb_firmware.vvp"
 USER_EXT = HERE / "user_extension"
 
 # The Verilator commit that riscv-dv's own CI uses. Verilator 5.053 also builds the generator, but
@@ -311,7 +310,7 @@ def run_seed(args, seed):
             raise RunError("the program changed nothing in memory, nothing to compare")
 
         dut_mem = Path(f"{base}.dut.mem")
-        cosim.run_dut(VVP, base, tohost, cosim.max_cycles(len(ref)), *dump_memory(dut_mem, sym))
+        cosim.run_dut(args.sim, base, tohost, cosim.max_cycles(len(ref)), *dump_memory(dut_mem, sym))
         dut = ct.parse_file(f"{base}.dut.trace")
         at = ct.first_mismatch(dut, ref)
         # Stopped before tohost, so there is no dump: the trace mismatch is the finding
@@ -335,12 +334,12 @@ def run_mutants(args, results):
         mem = cosim.read_signature(Path(f"{base}.spike.mem"), (r.sym["_end"] - MEM_BASE) // 4, "Spike")
         refs[r.seed] = ref, mem
 
-    def find(vvp, work):
+    def find(sim, work):
         trace, dut_mem = work / "dut.trace", work / "dut.mem"
         for r in results:
             ref, ref_mem = refs[r.seed]
             dut_mem.unlink(missing_ok=True)
-            cosim.run_dut(vvp, WORK / f"seed_{r.seed}" / "test", r.sym["tohost"], cosim.max_cycles(len(ref)),
+            cosim.run_dut(sim, WORK / f"seed_{r.seed}" / "test", r.sym["tohost"], cosim.max_cycles(len(ref)),
                           *dump_memory(dut_mem, r.sym), trace=trace)
             try:
                 dut = ct.parse_file(trace)
@@ -355,7 +354,7 @@ def run_mutants(args, results):
         return None
 
     return cosim_mutants.run("random", f"{len(results)} random programs", find, WORK / "mutants",
-                             MEM_ADDR_BITS, args.jobs)
+                             MEM_ADDR_BITS, args.jobs, args.sim.name)
 
 
 # ------------------------------------------------------------------ Main
@@ -377,7 +376,9 @@ def main():
     ap.add_argument("--spike", default="spike")
     ap.add_argument("--prefix", default="riscv32-unknown-elf", help="toolchain prefix")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--sva", action="store_true", help="simulate with Verilator and the assertions in dv/sva")
     args = ap.parse_args()
+    args.sim = WORK / ("tb_firmware.sva" if args.sva else "tb_firmware.vvp")
     if args.seeds and args.new:
         ap.error("give seeds or --new, not both")
     if args.new < 0:
@@ -388,7 +389,7 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     try:
         args.program_key = build_generator(args)
-        cosim.build_tb(VVP, MEM_ADDR_BITS)
+        cosim.build_tb(args.sim, MEM_ADDR_BITS)
     except RunError as e:
         sys.exit(str(e))
 

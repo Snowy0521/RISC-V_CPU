@@ -12,6 +12,7 @@ Fields:
   note    for surviving mutants: why it is allowed to survive
   misses  for mutants that `make test` kills but another suite does not: {suite: why}.
           suite is "arch" (make arch-mutants) or "random" (make random-mutants)
+  sva     the assertion in dv/sva that must catch it in `make sva-mutants`
   kind    bug category from KINDS below; required for new mutants (number > KIND_REQUIRED_AFTER)
 
 When a known gap is closed by a new test, change its expect to "killed" and add a killer.
@@ -374,6 +375,7 @@ MUTANTS = [
                (CPU, ".mem_write(ex_mem_valid && ex_mem_mem_write_enable)", ".mem_write(ex_mem_mem_write_enable)")],
         expect="killed", killer="[FAIL] mem[0x64] blt taken", kind="pipeline",
         misses={"arch": "no store directly behind a taken branch"},
+        sva="a_store_retires",
     ),
     dict(
         id="m40_wrong_path_store_jump",
@@ -383,6 +385,7 @@ MUTANTS = [
                (CPU, ".mem_write(ex_mem_valid && ex_mem_mem_write_enable)", ".mem_write(ex_mem_mem_write_enable)")],
         expect="killed", killer="[FAIL] mem[0xcc] wrong-path store behind jal", kind="pipeline",
         misses={"arch": "no store directly behind a jump"},
+        sva="a_store_retires",
     ),
     dict(
         id="m41_wrong_path_store_second",
@@ -392,6 +395,7 @@ MUTANTS = [
                (CPU, ".mem_write(ex_mem_valid && ex_mem_mem_write_enable)", ".mem_write(ex_mem_mem_write_enable)")],
         expect="killed", killer="[FAIL] mem[0xd0] wrong-path store, second", kind="pipeline",
         misses={"arch": "no store as the second instruction behind a taken branch"},
+        sva="a_store_retires",
     ),
     dict(
         id="m42_stall_over_branch_pc",
