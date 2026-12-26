@@ -1,27 +1,80 @@
 // Assertions on the pipeline control of cpu.v, bound to every instance of the core. The RTL is not
 // changed. Icarus has no concurrent assertions, so only the Verilator runs include this file (make sva).
 //
-// The module sees the core only through its ports, so a formal tool can use it as it is.
+// The module sees the core only through its ports, so a formal tool can use it as it is. A port has the
+// name of the signal in cpu.v, and .* in the bind connects it: a new signal needs only a new port.
 module cpu_sva (
     input logic        clk,
     input logic        reset,
-    input logic        dmem_write,   // write enable at the data memory itself, after all gating
-    input logic [31:0] dmem_addr,
-    input logic        wb_valid,     // the instruction in WB retires
-    input logic        wb_store      // it is a store
+
+    // Pipeline control
+    input logic        stall,                   // load-use: the instruction in ID has to wait one cycle
+    input logic        flush,                   // a jump or taken branch throws IF and ID away
+    input logic        jump_taken_ex,           // there is a jump in EX
+    input logic        branch_condition_met,    // the branch in MEM is taken
+
+    // Pipeline registers. valid: a real instruction, not a bubble
+    input logic [31:0] pc,
+    input logic        if_id_valid,
+    input logic [31:0] if_id_pc,
+    input logic [31:0] if_id_pc_plus4,
+    input logic [31:0] if_id_instruction,
+    input logic        id_ex_valid,
+    input logic  [4:0] id_ex_rs1_addr,          // x0 if the instruction does not read rs1 / rs2
+    input logic  [4:0] id_ex_rs2_addr,
+    input logic        ex_mem_valid,
+    input logic        mem_wb_valid,            // the instruction in WB retires
+    input logic        mem_wb_mem_write_enable, // it is a store
+
+    // Operands in EX, after forwarding
+    input logic [31:0] alu_a_fwd,               // rs1
+    input logic [31:0] alu_b_fwd,               // rs2
+
+    // Not signals of cpu.v itself, connected by hand below
+    input logic        dmem_write,              // write enable at the data memory itself, after all gating
+    input logic [31:0] dmem_addr
 );
     // Whatever writes data memory in MEM must be a store that retires from WB in the next cycle.
     // Broken by a wrong-path store that is flushed too late: it does not retire, so the trace looks right.
     a_store_retires: assert property (@(posedge clk) disable iff (reset)
-        dmem_write |=> wb_valid && wb_store)
+        dmem_write |=> mem_wb_valid && mem_wb_mem_write_enable)
         else $error("memory write to 0x%h, but no store retires", $past(dmem_addr));
+
+    // The instruction in ID waits for the load in EX, so IF and ID must not move, or an instruction is
+    // lost. A flush wins over the stall: then both are on the wrong path and must not be kept.
+    a_stall_holds: assert property (@(posedge clk) disable iff (reset)
+        stall && !flush |=> $stable(pc) &&
+        $stable({if_id_valid, if_id_pc, if_id_pc_plus4, if_id_instruction}))
+        else $error("stall, but PC or IF/ID moved: pc 0x%h -> 0x%h", $past(pc), pc);
+
+    // A branch is decided in MEM, so the three instructions behind it (IF, ID, EX) are on the wrong path
+    // and become bubbles. The branch itself is on the right path and retires.
+    a_branch_flushes: assert property (@(posedge clk) disable iff (reset)
+        branch_condition_met |=> !if_id_valid && !id_ex_valid && !ex_mem_valid && mem_wb_valid)
+        else $error("taken branch, then valid in ID EX MEM WB = %b%b%b%b, not 0001",
+                    if_id_valid, id_ex_valid, ex_mem_valid, mem_wb_valid);
+
+    // A jump is decided in EX, so only the two instructions behind it (IF, ID) become bubbles; the jump goes
+    // on to MEM. Not if a branch in MEM is taken: then the jump itself is on the wrong path. Nothing is said
+    // about WB: the instruction in front of the jump may be a bubble or not.
+    a_jump_flushes: assert property (@(posedge clk) disable iff (reset)
+        jump_taken_ex && !branch_condition_met |=> !if_id_valid && !id_ex_valid && ex_mem_valid)
+        else $error("jump, then valid in ID EX MEM = %b%b%b, not 001",
+                    if_id_valid, id_ex_valid, ex_mem_valid);
+
+    // x0 always reads 0, also right behind an instruction with rd = x0, whose result must not be forwarded.
+    // Checked after forwarding: id_ex_rs1_data comes from the register file and is 0 even if forwarding is wrong.
+    a_x0_rs1: assert property (@(posedge clk) disable iff (reset)
+        id_ex_rs1_addr == 5'd0 |-> alu_a_fwd == 32'd0)
+        else $error("rs1 is x0, but EX gets 0x%h", alu_a_fwd);
+
+    a_x0_rs2: assert property (@(posedge clk) disable iff (reset)
+        id_ex_rs2_addr == 5'd0 |-> alu_b_fwd == 32'd0)
+        else $error("rs2 is x0, but EX gets 0x%h", alu_b_fwd);
 endmodule
 
 bind cpu cpu_sva sva (
-    .clk        (clk),
-    .reset      (reset),
+    .*,
     .dmem_write (data_memory.mem_write),
-    .dmem_addr  (data_memory.addr),
-    .wb_valid   (mem_wb_valid),
-    .wb_store   (mem_wb_mem_write_enable)
+    .dmem_addr  (data_memory.addr)
 );

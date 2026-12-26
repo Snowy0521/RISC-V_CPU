@@ -99,6 +99,7 @@ MUTANTS = [
                 "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs2_addr)) begin",
                 "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr == id_ex_rs2_addr)) begin")],
         expect="killed", killer="[FAIL] mem[0x20] x0 never forwarded (EX/MEM)",
+        sva="a_x0_rs2",
     ),
     dict(
         id="m5_alu_or",
@@ -119,6 +120,7 @@ MUTANTS = [
                 "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs2_addr)",
                 "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr == id_ex_rs2_addr)")],
         expect="killed", killer="[FAIL] mem[0x2c] x0 never forwarded (MEM/WB)",
+        sva="a_x0_rs2",
     ),
     dict(
         id="m8_x0_exmem_rs1",
@@ -127,6 +129,7 @@ MUTANTS = [
                 "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr != 0) && (ex_mem_rd_addr == id_ex_rs1_addr)) begin",
                 "if (ex_mem_valid && ex_mem_reg_write_enable && (ex_mem_rd_addr == id_ex_rs1_addr)) begin")],
         expect="killed", killer="[FAIL] mem[0x20] x0 never forwarded (EX/MEM)",
+        sva="a_x0_rs1",
     ),
     dict(
         id="m9_x0_memwb_rs1",
@@ -135,6 +138,7 @@ MUTANTS = [
                 "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr != 0) && (mem_wb_rd_addr == id_ex_rs1_addr)",
                 "else if (mem_wb_valid && mem_wb_reg_write_enable && (mem_wb_rd_addr == id_ex_rs1_addr)")],
         expect="killed", killer="[FAIL] mem[0x2c] x0 never forwarded (MEM/WB)",
+        sva="a_x0_rs1",
     ),
     dict(
         id="m11_jalr_lsb",
@@ -204,6 +208,7 @@ MUTANTS = [
                 "end else if (1'b0) begin\n"
                 "            // Taken branch in MEM")],
         expect="killed", killer="[FAIL] x14 skipped by branch",
+        sva="a_branch_flushes",
     ),
     dict(
         id="m18_no_store_data_fwd",
@@ -220,6 +225,7 @@ MUTANTS = [
                 "assign flush = jump_taken_ex || branch_condition_met;",
                 "assign flush = branch_condition_met;")],
         expect="killed", killer="PC went backwards",
+        sva="a_jump_flushes",
     ),
     dict(
         id="m20_stall_no_valid",
@@ -412,5 +418,61 @@ MUTANTS = [
         edits=[(CPU, "if (reset || flush) begin", "if (reset || (flush && !stall)) begin")],
         expect="killed", killer="[FAIL] mem[0xd4] load-use behind taken branch", kind="priority",
         misses={"arch": "no load-use pair directly behind a taken branch"},
+        sva="a_branch_flushes",
+    ),
+    dict(
+        id="m44_stall_pc_moves",
+        desc="PC select: the PC is not held in a load-use stall, so the instruction in IF is lost",
+        edits=[(CPU, "        end else if (stall) begin\n            pc_next = pc; // Hold the PC value during stall\n", "")],
+        expect="killed", killer="[FAIL] mem[0x8] sw", kind="pipeline",
+        misses={"arch": "no load is followed directly by an instruction that uses it"},
+        sva="a_stall_holds",
+    ),
+    dict(
+        id="m45_stall_if_id_moves",
+        desc="IF/ID is not held in a load-use stall, so the instruction waiting in ID is lost",
+        edits=[(CPU, "end else if (!stall) begin", "end else begin")],
+        expect="killed", killer="PC went backwards: retired pc=0x0000002c after pc=0x0000002c", kind="pipeline",
+        misses={"arch": "no load is followed directly by an instruction that uses it"},
+        sva="a_stall_holds",
+    ),
+    dict(
+        id="m46_branch_keeps_id",
+        desc="a taken branch does not clear ID/EX, so the second instruction behind it is executed",
+        edits=[(CPU, "end else if (stall || flush) begin", "end else if (stall || jump_taken_ex) begin")],
+        expect="killed", killer="PC went backwards: retired pc=0x00000044 after pc=0x00000044", kind="pipeline",
+        sva="a_branch_flushes",
+    ),
+    dict(
+        id="m47_branch_keeps_if",
+        desc="a taken branch does not clear IF/ID, so the third instruction behind it is executed",
+        edits=[(CPU, "if (reset || flush) begin", "if (reset || jump_taken_ex) begin")],
+        expect="killed", killer="PC went backwards: retired pc=0x00000160 after pc=0x00000164", kind="pipeline",
+        sva="a_branch_flushes",
+    ),
+    dict(
+        id="m48_jump_keeps_id",
+        desc="a jump does not clear ID/EX, so the instruction directly behind it is executed",
+        edits=[(CPU, "end else if (stall || flush) begin", "end else if (stall || branch_condition_met) begin")],
+        expect="killed", killer="[FAIL] x17 skipped by jal", kind="pipeline",
+        sva="a_jump_flushes",
+    ),
+    dict(
+        id="m49_jump_keeps_if",
+        desc="a jump does not clear IF/ID, so the second instruction behind it is executed",
+        edits=[(CPU, "if (reset || flush) begin", "if (reset || branch_condition_met) begin")],
+        expect="killed", killer="PC went backwards: retired pc=0x00000050 after pc=0x00000050", kind="pipeline",
+        sva="a_jump_flushes",
+    ),
+    dict(
+        id="m50_jump_clears_itself",
+        desc="a jump also clears EX/MEM, so it does not retire and rd does not get PC + 4",
+        edits=[(CPU,
+                "end else if (branch_condition_met) begin\n"
+                "            // Taken branch in MEM",
+                "end else if (flush) begin\n"
+                "            // Taken branch in MEM")],
+        expect="killed", killer="[FAIL] x16 jal return address", kind="pipeline",
+        sva="a_jump_flushes",
     ),
 ]
