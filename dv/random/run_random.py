@@ -91,14 +91,16 @@ STREAMS = [
     ("riscv_loop_instr", 10),                       # backward branches
     ("branch_then_jump_stream", 30),                # user_extension/
     ("redirect_then_mem_stream", 60),               # user_extension/
+    ("loaded_value_stream", 40),                    # user_extension/
 ]
 
 VERILATE_FLAGS = ["--cc", "--exe", "--main", "--timing", "--vpi", "--top-module", "riscv_instr_gen_tb_top",
                   "-Wno-fatal", "-Wno-lint", "-Wno-ENUMVALUE", "-Wno-COVERIGN", "-Wno-CONSTRAINTIGN",
                   "-Wno-SYMRSVDWORD"]
 
-# Situations that the programs must contain, counted in the Spike trace
-SITUATIONS = ("load-use", "br+jal", "br+jalr", "br+store", "br+load-use", "jump+store")
+# Situations that the programs must contain, counted in the Spike trace. lu-: a load and right behind it an
+# instruction that uses the result, by what it uses it for. A total hid that some uses never happened.
+SITUATIONS = ("lu-alu", "lu-ld-base", "lu-st-base", "lu-st-data", "lu-branch", "lu-jalr", "br+jal", "br+jalr", "br+store", "br+load-use", "jump+store")
 
 
 class Result(NamedTuple):
@@ -227,14 +229,24 @@ def reads(insn):
     return {rs1} if opcode in (0x13, 0x03, 0x67) else set()  # OP-IMM, LOAD, JALR
 
 
+def load_uses(rd, insn):
+    """The SITUATIONS lu-* for an instruction right behind a load to rd."""
+    by_rs1 = {0x33: "lu-alu", 0x13: "lu-alu", 0x03: "lu-ld-base", 0x23: "lu-st-base", 0x63: "lu-branch", 0x67: "lu-jalr"}
+    by_rs2 = {0x33: "lu-alu", 0x23: "lu-st-data", 0x63: "lu-branch"}
+    uses = {by_rs1.get(insn & 0x7F) if insn >> 15 & 31 == rd else None,
+            by_rs2.get(insn & 0x7F) if insn >> 20 & 31 == rd else None}
+    return uses - {None}
+
+
 def count_situations(ref, image):
     """image: the program as a list of words. The instructions behind a taken branch or a jump never
     retire, so they are not in the trace and have to be read from there."""
     counts = dict.fromkeys(SITUATIONS, 0)
     for r, following in zip(ref, ref[1:]):
         opcode = r.insn & 0x7F
-        if opcode == 0x03 and r.rd and r.rd in reads(following.insn):
-            counts["load-use"] += 1
+        if opcode == 0x03 and r.rd:
+            for use in load_uses(r.rd, following.insn):
+                counts[use] += 1
         if opcode == 0x63 and following.pc != r.pc + 4:
             behind, second = image[(r.pc + 4 - MEM_BASE) // 4] & 0x7F, image[(r.pc + 8 - MEM_BASE) // 4]
             loaded = image[(r.pc + 4 - MEM_BASE) // 4] >> 7 & 31
@@ -396,12 +408,12 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda seed: run_seed(args, seed), seeds))
 
-    print(f"{'seed':<12}{'insns':>7}" + "".join(f"{s:>13}" for s in SITUATIONS) + "  trace     memory")
+    print(f"{'seed':<12}{'insns':>7}" + "".join(f"{s:>12}" for s in SITUATIONS) + "  trace     memory")
     for r in results:
         if r.error:
             print(f"{r.seed:<12}ERROR: {r.error}")
         else:
-            print(f"{r.seed:<12}{r.insns:>7}" + "".join(f"{r.counts[s]:>13}" for s in SITUATIONS)
+            print(f"{r.seed:<12}{r.insns:>7}" + "".join(f"{r.counts[s]:>12}" for s in SITUATIONS)
                   + ("  match     " if r.mismatch_at is None else "  MISMATCH  ")
                   + ("none (stopped early)" if r.mem_diffs is None else "MISMATCH" if r.mem_diffs else "match"))
 

@@ -24,8 +24,6 @@ class redirect_then_mem_stream extends branch_stream_base;
 
   `uvm_object_utils(redirect_then_mem_stream)
 
-  int region_size;
-  int base_offset;        // base register = start of the region + base_offset
   riscv_reg_t base_reg;
 
   function new(string name = "");
@@ -34,7 +32,6 @@ class redirect_then_mem_stream extends branch_stream_base;
 
   function void post_randomize();
     string target = {label, "_target"};
-    int region = $urandom_range(0, cfg.mem_region.size() - 1);
     int redirect = $urandom_range(0, 3);
     riscv_reg_t target_reg;
 
@@ -43,9 +40,7 @@ class redirect_then_mem_stream extends branch_stream_base;
     setup_allowed_instr(.no_branch(1), .no_load_store(1));
 
     // The la come first, so that nothing stands between the branch or jump and the memory access
-    region_size = cfg.mem_region[region].size_in_bytes;
-    base_offset = $urandom_range(0, region_size - 1);
-    base_reg = add_la($sformatf("%0s+%0d", cfg.mem_region[region].name, base_offset));
+    base_reg = add_region_la();
     if (redirect == 3) target_reg = add_la(target);
     add_random($urandom_range(0, 2));
 
@@ -65,15 +60,6 @@ class redirect_then_mem_stream extends branch_stream_base;
 
     make_atomic();
     set_label(instr_list.size() - 1, target);
-  endfunction
-
-  // The offset of an aligned address inside the region, near the base register
-  function string rand_offset(int width_log2);
-    int addr = base_offset + $urandom_range(0, 2047) - 1024;
-    if (addr < 0) addr = 0;
-    if (addr > region_size - 4) addr = region_size - 4;
-    addr = (addr >> width_log2) << width_log2;
-    return $sformatf("%0d", addr - base_offset);
   endfunction
 
   function void add_store();

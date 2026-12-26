@@ -12,21 +12,21 @@ A 5-stage pipelined RV32I core in Verilog, written from scratch, and its verific
 
 | Check | Result |
 |---|---|
-| Directed tests, full core | 93 of 93 checks pass |
+| Directed tests, full core | 98 of 98 checks pass |
 | [riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test), RV32I | 61 of 61 tests match Spike |
-| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 175,000 instructions |
+| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 190,000 instructions |
 
-**Mutation testing** measures how good the tests are: 54 bugs are injected into the RTL, one at a time.
+**Mutation testing** measures how good the tests are: 58 bugs are injected into the RTL, one at a time.
 
 | Tests | Injected bugs caught |
 |---|---|
-| Directed (`make mutate`) | 53 of 54 |
-| riscv-arch-test (`make arch-mutants`) | 40 of 54 |
-| Random programs (`make random-mutants`) | 51 of 54 |
+| Directed (`make mutate`) | 57 of 58 |
+| riscv-arch-test (`make arch-mutants`) | 40 of 58 |
+| Random programs (`make random-mutants`) | 55 of 58 |
 
-The one bug that no test catches does not change the behavior of the core (equivalent mutant). riscv-arch-test misses pipeline hazards such as a missing load-use stall; the directed and random tests cover them.
+The one bug that no test catches does not change the behavior of the core (equivalent mutant). riscv-arch-test misses pipeline hazards such as a missing load-use stall. The directed and random tests catch all of these.
 
-riscv-dv never placed a jump, a store or a load-use pair directly behind a taken branch. I added two instruction streams: a [jump behind a branch](dv/random/user_extension/branch_then_jump_stream.sv), where both compete for the PC, and a [memory access behind a branch or jump](dv/random/user_extension/redirect_then_mem_stream.sv), where a store must be flushed before it writes memory and a flush must win over a load-use stall.
+riscv-dv never placed a jump, a store or a load-use pair directly behind a taken branch, and never used a loaded value as an address or jump target. I added three instruction streams: a [jump behind a branch](dv/random/user_extension/branch_then_jump_stream.sv), where both compete for the PC; a [memory access behind a branch or jump](dv/random/user_extension/redirect_then_mem_stream.sv), where a store must be flushed before it writes memory and a flush must win over a load-use stall; and a [loaded pointer, jump target or branch operand](dv/random/user_extension/loaded_value_stream.sv) used 0 to 2 instructions after the load.
 
 ## Run
 

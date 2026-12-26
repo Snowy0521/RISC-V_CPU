@@ -2,3 +2,4 @@
 `include "branch_stream_base.sv"
 `include "branch_then_jump_stream.sv"
 `include "redirect_then_mem_stream.sv"
+`include "loaded_value_stream.sv"

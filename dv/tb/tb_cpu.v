@@ -243,6 +243,7 @@ module tb_cpu;
     logic [31:0] halt_pc;
     logic [31:0] auipc_pc; // Address of the Test 18 AUIPC, for its result check
     logic [31:0] jalr_pc; // Address of the Test 12 JALR, for its return address check
+    logic [31:0] loaded_target; // Test 29: jump target that the JALR gets from a load
     logic        halted = 0;
     logic        pc_escaped = 0; // A PC past halt_pc retired: stop early, but still run check_results
     int          retired = 0; // Instructions that reached WB, excluding the halt jump
@@ -363,7 +364,7 @@ module tb_cpu;
 
         // Test 12: JALR, rs1 forwarded from EX/MEM
         // x29 first holds a bad target, so a JALR that reads the stale x29 jumps into empty memory
-        emit(ADDI(29, 0, 'h300));     // x29 = 0x300 (stale value)
+        emit(ADDI(29, 0, 'h700));     // x29 = 0x700 (stale value)
         emit(NOP());
         emit(NOP());
         emit(NOP());
@@ -375,7 +376,7 @@ module tb_cpu;
 
         // Test 13: Taken branch in MEM wins over a wrong-path JALR in EX
         emit(BEQ(0, 0, 16));          // taken, skip next three
-        emit(JALR(30, 0, 'h300));     // wrong path: must not redirect the PC or write x30
+        emit(JALR(30, 0, 'h700));     // wrong path: must not redirect the PC or write x30
         emit(ADDI(27, 0, -1));        // skipped
         emit(ADDI(27, 0, -1));        // skipped
         emit(ADDI(31, 0, 13));        // branch target: x31 = 13
@@ -587,6 +588,30 @@ module tb_cpu;
         emit(FENCE(29));
         emit(SW(29, 'h10C, 0));       // mem[0x10C] = x29 = 0x5A
 
+        // Test 29: a loaded value used right away as a base address, branch operand or jump target (p->next->x,
+        // a function pointer). Without the stall, EX gets the address of the load instead of its data, so the
+        // two must give different results: a loaded 1 would not do for the branch, 1 != 0 and address != 0.
+        emit(LW(29, 'h110, 0));       // x29 = 0x114, a pointer
+        emit(LW(11, 0, 29));          // x11 = mem[0x114] = 29; without the stall mem[0x110]
+        emit(SW(11, 'h118, 0));       // mem[0x118] = 29
+        emit(LW(29, 'h11C, 0));       // x29 = 0x120, a pointer
+        emit(SW(1, 0, 29));           // mem[0x120] = 1; without the stall mem[0x11C] is written
+        emit(LW(29, 'h124, 0));       // x29 = 0
+        emit(BEQ(29, 0, 8));          // taken; without the stall 0x124 != 0
+        emit(SW(1, 'h128, 0));        // mem[0x128] = 1 only if not taken
+        emit(LW(29, 'h124, 0));       // the same with the loaded value in rs2
+        emit(BEQ(0, 29, 8));
+        emit(SW(1, 'h12C, 0));        // mem[0x12C] = 1 only if not taken
+        emit(ADDI(29, 0, 'h700));     // stale value, as in Test 12: 0x700 and 0x600 are both behind the program
+        emit(NOP());
+        emit(NOP());
+        emit(NOP());
+        emit(LW(29, 'h600, 0));       // x29 = loaded_target
+        emit(JALR(0, 29, 0));
+        emit(ADDI(27, 0, -1));        // skipped
+        loaded_target = n_inst * 4;
+        emit(SW(2, 'h130, 0));        // jump target: mem[0x130] = 2
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -603,6 +628,10 @@ module tb_cpu;
         uut.data_memory.mem['h9C/4] = 32'hDEAD_BEEF; // Test 22: expected 0, so the store must really happen
         uut.data_memory.mem['hCC/4] = 32'hDEAD_BEEF; // Test 24: must stay
         uut.data_memory.mem['hD0/4] = 32'hDEAD_BEEF;
+        uut.data_memory.mem['h110/4] = 32'h114; // Test 29
+        uut.data_memory.mem['h114/4] = 32'd29;
+        uut.data_memory.mem['h11C/4] = 32'h120;
+        uut.data_memory.mem['h600/4] = loaded_target;
     endtask
 
     task automatic check_results();
@@ -728,6 +757,12 @@ module tb_cpu;
         check_mem(32'h104, 32'hFFFF_FFFA, "ori");
         check_mem(32'h108, 32'h50, "andi");
         check_mem(32'h10C, 32'h5A, "fence does not write rd");
+        // Test 29
+        check_mem(32'h118, 32'd29, "load from a loaded address");
+        check_mem(32'h120, 32'h1, "store to a loaded address");
+        check_mem(32'h128, 32'h0, "branch on a loaded rs1");
+        check_mem(32'h12C, 32'h0, "branch on a loaded rs2");
+        check_mem(32'h130, 32'h2, "jalr to a loaded address");
     endtask
 
     // ==================================== Main ====================================

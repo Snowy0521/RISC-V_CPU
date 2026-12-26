@@ -1,7 +1,11 @@
-// Shared by the streams that put a chosen instruction right behind a branch or a jump.
+// Shared by the streams in this directory.
 class branch_stream_base extends riscv_rand_instr_stream;
 
   `uvm_object_utils(branch_stream_base)
+
+  // Set by add_region_la
+  int region_size;
+  int base_offset;        // the register holds the start of the region + base_offset
 
   function new(string name = "");
     super.new(name);
@@ -46,9 +50,28 @@ class branch_stream_base extends riscv_rand_instr_stream;
     return la.rd;
   endfunction
 
+  // la <new register>, <random address in a random data region>, not aligned
+  function riscv_reg_t add_region_la();
+    int region = $urandom_range(0, cfg.mem_region.size() - 1);
+    region_size = cfg.mem_region[region].size_in_bytes;
+    base_offset = $urandom_range(0, region_size - 1);
+    return add_la($sformatf("%0s+%0d", cfg.mem_region[region].name, base_offset));
+  endfunction
+
+  // The offset of an aligned address inside the region, near the register of the last add_region_la
+  function string rand_offset(int width_log2);
+    int addr = base_offset + $urandom_range(0, 2047) - 1024;
+    if (addr < 0) addr = 0;
+    if (addr > region_size - 4) addr = region_size - 4;
+    addr = (addr >> width_log2) << width_log2;
+    return $sformatf("%0d", addr - base_offset);
+  endfunction
+
+  // A jump does not overwrite the registers of add_la either: a wrong-path store behind it would then go
+  // outside the memory. rd == rs1 of a JALR is fine, it is a case of its own.
   function void add_jal(string target);
     riscv_instr jal = riscv_instr::get_instr(JAL);
-    `DV_CHECK_RANDOMIZE_WITH_FATAL(jal, !(rd inside {cfg.reserved_regs});)
+    `DV_CHECK_RANDOMIZE_WITH_FATAL(jal, !(rd inside {cfg.reserved_regs, reserved_rd});)
     jal.imm_str = target;
     instr_list.push_back(jal);
   endfunction
@@ -58,6 +81,7 @@ class branch_stream_base extends riscv_rand_instr_stream;
     `DV_CHECK_RANDOMIZE_WITH_FATAL(jalr,
       rs1 == base;
       !(rd inside {cfg.reserved_regs});
+      rd == rs1 || !(rd inside {reserved_rd});
     )
     jalr.imm_str = $sformatf("%0d", offset);
     instr_list.push_back(jalr);

@@ -25,6 +25,7 @@ module cpu_sva (
     input logic        ex_mem_valid,
     input logic        mem_wb_valid,            // the instruction in WB retires
     input logic        mem_wb_mem_write_enable, // it is a store
+    input logic [31:0] mem_wb_instruction,
 
     // Operands in EX, after forwarding
     input logic [31:0] alu_a_fwd,               // rs1
@@ -34,6 +35,19 @@ module cpu_sva (
     input logic        dmem_write,              // write enable at the data memory itself, after all gating
     input logic [31:0] dmem_addr
 );
+    // The instruction in WB, decoded here from the ISA manual and not taken from the decoder of the core.
+    // wb_rs1 / wb_rs2 are x0 if the instruction does not read rs1 / rs2: those bits are then something else.
+    logic [6:0] wb_opcode;
+    logic [4:0] wb_rd, wb_rs1, wb_rs2;
+    logic       wb_is_load;
+    assign wb_opcode  = mem_wb_instruction[6:0];
+    assign wb_is_load = mem_wb_valid && wb_opcode == 7'b0000011;
+    assign wb_rd      = mem_wb_instruction[11:7]; // only used for loads
+    assign wb_rs1     = wb_opcode inside {7'b0110011, 7'b0010011, 7'b0000011, 7'b0100011, 7'b1100011, 7'b1100111}
+                        ? mem_wb_instruction[19:15] : 5'd0; // R-type, I-type, load, store, branch, JALR
+    assign wb_rs2     = wb_opcode inside {7'b0110011, 7'b0100011, 7'b1100011}
+                        ? mem_wb_instruction[24:20] : 5'd0; // R-type, store, branch
+
     // Whatever writes data memory in MEM must be a store that retires from WB in the next cycle.
     // Broken by a wrong-path store that is flushed too late: it does not retire, so the trace looks right.
     a_store_retires: assert property (@(posedge clk) disable iff (reset)
@@ -46,6 +60,14 @@ module cpu_sva (
         stall && !flush |=> $stable(pc) &&
         $stable({if_id_valid, if_id_pc, if_id_pc_plus4, if_id_instruction}))
         else $error("stall, but PC or IF/ID moved: pc 0x%h -> 0x%h", $past(pc), pc);
+
+    // The other half of a_stall_holds: was there a stall when one was needed? An instruction that reads the
+    // result of the load in front of it has to wait one cycle, so it cannot retire in the very next cycle.
+    // Looks only at what retires: neither `stall` nor the values, which can be right by chance.
+    a_load_use: assert property (@(posedge clk) disable iff (reset)
+        wb_is_load && wb_rd != 5'd0 |=>
+        !(mem_wb_valid && (wb_rs1 == $past(wb_rd) || wb_rs2 == $past(wb_rd))))
+        else $error("0x%h reads x%0d right behind the load of it: no stall", mem_wb_instruction, $past(wb_rd));
 
     // A branch is decided in MEM, so the three instructions behind it (IF, ID, EX) are on the wrong path
     // and become bubbles. The branch itself is on the right path and retires.
