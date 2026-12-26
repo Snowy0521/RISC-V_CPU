@@ -34,14 +34,17 @@ from cosim import MEM_BASE, RunError, must  # noqa: E402
 WORK = ROOT / "build" / "arch_test"
 VVP = WORK / "tb_firmware.vvp"
 
-# Directories under riscv-test-suite/rv32i_m, and which tests to take from each
+# (directory under riscv-test-suite/rv32i_m, which tests to take, prefix for the test name)
 SOURCES = [
-    ("I/src", "*.S"),
+    ("I/src", "*.S", ""),
+    # HINT encodings, mostly instructions with rd = x0: they must change nothing but the PC.
+    # The files have the same names as in I/src, hence the prefix.
+    ("hints/src", "*.S", "hints-"),
     # The other misalign* tests need a trap handler or compressed instructions. This one does not:
     # only bit 0 of the JALR target is set, and JALR clears it, so the target is aligned.
-    ("privilege/src", "misalign1-jalr-01.S"),
+    ("privilege/src", "misalign1-jalr-01.S", ""),
 ]
-EXPECTED_TESTS = 39  # 38 + 1, at riscv-arch-test commit 9bceaf5
+EXPECTED_TESTS = 61  # 38 + 22 + 1, at riscv-arch-test commit 9bceaf5
 
 MEM_ADDR_BITS = 21     # 2 MB, must match link.ld
 MAX_CYCLES = 200000    # DUT timeout
@@ -85,8 +88,7 @@ def read_signature(path, words, who):
     return sig
 
 
-def run_test(args, src):
-    test = src.stem
+def run_test(args, test, src):
     base = WORK / test
     out = {k: WORK / f"{test}.{k}" for k in ("dut.trace", "spike.trace", "dut.sig", "spike.sig")}
     for path in out.values():
@@ -145,7 +147,8 @@ def main():
     args = ap.parse_args()
 
     src_root = args.suite / "riscv-test-suite" / "rv32i_m"
-    sources = {p.stem: p for subdir, pattern in SOURCES for p in sorted((src_root / subdir).glob(pattern))}
+    sources = {prefix + p.stem: p for subdir, pattern, prefix in SOURCES
+               for p in sorted((src_root / subdir).glob(pattern))}
     if not sources:
         sys.exit(f"no tests in {src_root}: set ARCH_TEST to a riscv-arch-test checkout (framework 3.x)")
     # "2/2 passed" on an incomplete checkout would look like success
@@ -155,7 +158,7 @@ def main():
     unknown = sorted(set(args.tests) - set(sources))
     if unknown:
         sys.exit(f"unknown test(s): {', '.join(unknown)}")
-    selected = [sources[t] for t in sources if not args.tests or t in args.tests]
+    selected = [t for t in sources if not args.tests or t in args.tests]
 
     WORK.mkdir(parents=True, exist_ok=True)
     try:
@@ -164,7 +167,7 @@ def main():
         sys.exit(str(e))
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda src: run_test(args, src), selected))
+        results = list(pool.map(lambda test: run_test(args, test, sources[test]), selected))
 
     print(f"{'test':<20}{'insns':>7}  {'trace':<10}{'words':>6}  signature")
     for r in results:
