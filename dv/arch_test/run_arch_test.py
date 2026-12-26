@@ -79,15 +79,6 @@ def build(args, src, base):
     return cosim.make_image(args.prefix, base, ("tohost", "begin_signature", "end_signature"))
 
 
-def read_signature(path, words, who):
-    if not path.exists():
-        raise RunError(f"{who} wrote no signature, see {path.stem.split('.')[0]}.{who.lower()}.trace")
-    sig = [int(line, 16) for line in path.read_text().split()]
-    if len(sig) != words:
-        raise RunError(f"{who} signature has {len(sig)} words, expected {words}")
-    return sig
-
-
 def run_test(args, test, src):
     base = WORK / test
     out = {k: WORK / f"{test}.{k}" for k in ("dut.trace", "spike.trace", "dut.sig", "spike.sig")}
@@ -109,13 +100,13 @@ def run_test(args, test, src):
         dut = ct.parse_file(out["dut.trace"])
         trace_at = ct.first_mismatch(dut, ref)
 
-        ref_sig = read_signature(out["spike.sig"], words, "Spike")
+        ref_sig = cosim.read_signature(out["spike.sig"], words, "Spike")
         if all(w == FILL for w in ref_sig):
             raise RunError("the test stored nothing in the signature")
         if trace_at is not None and not out["dut.sig"].exists():
             # Stopped before tohost, so there is no signature: the trace mismatch is the finding
             return Result(test, len(ref), words, trace_at, detail=(dut, ref, None, ref_sig, begin))
-        dut_sig = read_signature(out["dut.sig"], words, "DUT")
+        dut_sig = cosim.read_signature(out["dut.sig"], words, "DUT")
     except (RunError, ct.TraceError, OSError, ValueError) as e:
         return Result(test, error=str(e))
 

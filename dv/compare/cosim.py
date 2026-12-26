@@ -74,3 +74,13 @@ def run_dut(vvp, base, tohost, max_cycles, *plusargs, trace=None):
 def run_spike(spike, base, mem_addr_bits, max_insns, *options):
     run([spike, "--isa=rv32i", f"-m0x{MEM_BASE:x}:{1 << mem_addr_bits}", f"--instructions={max_insns}",
          "--log-commits", *options, f"{base}.elf"], Path(f"{base}.spike.trace"))
+
+
+def read_signature(path, words, who):
+    """The memory dump of one simulator (`who`: DUT or Spike) as a list of words."""
+    if not path.exists():
+        raise RunError(f"{who} wrote no signature, see {path.stem.split('.')[0]}.{who.lower()}.trace")
+    sig = [int(line, 16) for line in path.read_text().split()]
+    if len(sig) != words:
+        raise RunError(f"{who} signature has {len(sig)} words, expected {words}")
+    return sig

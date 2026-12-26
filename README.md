@@ -14,7 +14,7 @@ A 5-stage pipelined RV32I core in Verilog, written from scratch, and its verific
 |---|---|
 | Directed tests, full core | 76 of 76 checks pass |
 | [riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test), RV32I | 61 of 61 tests match Spike |
-| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike, about 159,000 instructions |
+| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 161,000 instructions |
 
 **Mutation testing** measures how good the tests are: 38 bugs are injected into the RTL, one at a time.
 

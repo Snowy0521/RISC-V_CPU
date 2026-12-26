@@ -176,7 +176,7 @@ help:
 	@echo "make spike          run the same firmware ELF on Spike, the reference model: PASS/FAIL"
 	@echo "make compare        run the firmware on the core and on Spike, compare every retired instruction"
 	@echo "make arch-test      riscv-arch-test RV32I on the core and on Spike: compare trace and signature; TESTS=\"add-01\" for a subset"
-	@echo "make random         random riscv-dv programs on the core and on Spike, compare traces; NEW=20 for new seeds, SEEDS=\"3 17\" to rerun"
+	@echo "make random         random riscv-dv programs on the core and on Spike, compare trace and final memory; NEW=20 for new seeds, SEEDS=\"3 17\" to rerun"
 	@echo "make random-mutants the same programs on every mutant: which bugs does the random regression find?"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE) (waveform only, no PASS/FAIL)"
 	@echo "make wave           open $(WAVE) in GTKWave"

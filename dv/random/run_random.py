@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Random regression: riscv-dv programs on the core and on Spike, every retired instruction compared.
+"""Random regression: riscv-dv programs on the core and on Spike, traces and final memory compared.
 
 For each seed: generate a program with riscv-dv (SystemVerilog/UVM, simulated with Verilator),
-compile it, run the ELF on both simulators and compare the traces. The seed decides the program,
-so a failing seed reproduces the failure.
+compile it, run the ELF on both simulators, then compare
+  trace      every retired instruction (dv/compare/compare_trace.py)
+  memory     from the start of the program to _end, when the program has stopped. The trace prints what
+             a store should write, and only for stores that retire. A store that hits the wrong bytes, or
+             one that should have been flushed, shows up there only if a later load reads the word.
+The seed decides the program, so a failing seed reproduces the failure.
 
   fixed seeds (default)  same programs every time: a failure comes from the change under test
   --new N                N new seeds: looks for bugs that the fixed programs do not reach
@@ -95,14 +99,15 @@ class Result(NamedTuple):
     seed: int
     insns: int = 0
     counts: Optional[dict] = None
-    mismatch_at: Optional[int] = None
+    mismatch_at: Optional[int] = None    # index of the first trace mismatch
+    mem_diffs: Optional[list] = None     # [(address, DUT word, Spike word)]; None: the DUT stopped early
     detail: Optional[tuple] = None       # (dut, ref), only on a mismatch
-    tohost: int = 0
+    sym: Optional[dict] = None
     error: Optional[str] = None
 
     @property
     def ok(self):
-        return self.error is None and self.mismatch_at is None
+        return self.error is None and self.mismatch_at is None and self.mem_diffs == []
 
 
 # ------------------------------------------------------------------ Generator
@@ -229,6 +234,31 @@ def check_variety(text):
                        "the generator is not random")
 
 
+def dump_memory(path, sym):
+    """Options that make tb_firmware.v write the memory from MEM_BASE to _end to `path`."""
+    return f"+signature={path}", f"+sig_begin={MEM_BASE:x}", f"+sig_end={sym['_end']:x}"
+
+
+def compare_memory(path, ref_mem, sym):
+    """[(address, DUT word, Spike word)] for the words that differ at the end of the run."""
+    dut_mem = cosim.read_signature(path, len(ref_mem), "DUT")
+    diffs = [(MEM_BASE + 4 * i, d, r) for i, (d, r) in enumerate(zip(dut_mem, ref_mem)) if d != r]
+    # Spike clears tohost after reading it. The trace already compares the store to it.
+    return [diff for diff in diffs if diff[0] != sym["tohost"]]
+
+
+def report_memory(diffs, ref, dis):
+    addr, dut_word, ref_word = diffs[0]
+    print(f"MEMORY: {len(diffs)} words differ at the end of the run, first is 0x{addr:08x}")
+    print(f"  Spike  {ref_word:08x}\n  DUT    {dut_word:08x}")
+    stores = [r for r in ref if r.insn & 0x7F == 0x23 and r.addr & ~3 == addr]
+    if stores:
+        print("last store to this word in the trace:")
+        print(f"  {ct.show(stores[-1], dis)}")
+    else:
+        print("no store in the trace writes this word: a wrong address, or a store that should have been flushed")
+
+
 def max_cycles(ref):
     # The worst instruction costs 4 cycles (taken branch); more means that the core is stuck
     return 4 * len(ref) + 100
@@ -237,40 +267,56 @@ def max_cycles(ref):
 def run_seed(args, seed):
     base = WORK / f"seed_{seed}" / "test"
     base.parent.mkdir(parents=True, exist_ok=True)
-    for ext in ("elf", "img", "dut.trace", "spike.trace"):
+    for ext in ("elf", "img", "dut.trace", "spike.trace", "dut.mem", "spike.mem"):
         Path(f"{base}.{ext}").unlink(missing_ok=True)  # an earlier result must not be compared
     try:
         generate(args, seed, base)
         # -mno-relax: relaxation would change the instructions that riscv-dv chose
         must([f"{args.prefix}-gcc", "-march=rv32i", "-mabi=ilp32", "-mno-relax", "-static", "-nostdlib",
               "-nostartfiles", "-I", USER_EXT, "-T", args.riscv_dv / "scripts" / "link.ld",
-              "-Wl,--no-warn-rwx-segments", f"{base}.S", "-o", f"{base}.elf"])
-        tohost = cosim.make_image(args.prefix, base, ("tohost",))["tohost"]
+              "-Wl,--no-warn-rwx-segments",
+              # Spike dumps the memory between these two symbols: the whole program, .text to the stack
+              f"-Wl,--defsym=begin_signature=0x{MEM_BASE:x},--defsym=end_signature=_end",
+              f"{base}.S", "-o", f"{base}.elf"])
+        sym = cosim.make_image(args.prefix, base, ("tohost", "_end"))
+        tohost = sym["tohost"]
         image = [int(word, 16) for word in Path(f"{base}.img").read_text().split()]
         check_variety(image[:(tohost - MEM_BASE) // 4])  # tohost is the first section after .text
 
-        cosim.run_spike(args.spike, base, MEM_ADDR_BITS, MAX_INSNS)
+        cosim.run_spike(args.spike, base, MEM_ADDR_BITS, MAX_INSNS,
+                        f"+signature={base}.spike.mem", "+signature-granularity=4")
         ref = ct.cut_spike(ct.parse_file(f"{base}.spike.trace"), MEM_BASE, tohost)
         if len(ref) < MIN_INSNS:
             raise RunError(f"only {len(ref)} instructions retired, expected at least {MIN_INSNS}")
-        cosim.run_dut(VVP, base, tohost, max_cycles(ref))
+        ref_mem = cosim.read_signature(Path(f"{base}.spike.mem"), (sym["_end"] - MEM_BASE) // 4, "Spike")
+        if ref_mem == image + [0] * (len(ref_mem) - len(image)):
+            raise RunError("the program changed nothing in memory, nothing to compare")
+
+        dut_mem = Path(f"{base}.dut.mem")
+        cosim.run_dut(VVP, base, tohost, max_cycles(ref), *dump_memory(dut_mem, sym))
         dut = ct.parse_file(f"{base}.dut.trace")
+        at = ct.first_mismatch(dut, ref)
+        # Stopped before tohost, so there is no dump: the trace mismatch is the finding
+        stopped = at is not None and not dut_mem.exists()
+        diffs = None if stopped else compare_memory(dut_mem, ref_mem, sym)
     except (RunError, ct.TraceError, OSError, ValueError) as e:
         return Result(seed, error=str(e))
-    at = ct.first_mismatch(dut, ref)
-    return Result(seed, len(ref), count_situations(ref, image), at, (dut, ref) if at is not None else None, tohost)
+    return Result(seed, len(ref), count_situations(ref, image), at, diffs,
+                  (dut, ref) if at is not None or diffs else None, sym)
 
 
 # ------------------------------------------------------------------ Mutants
 def run_mutants(args, results):
-    """Run every mutant on the programs until one shows a mismatch."""
+    """Run every mutant on the programs until one shows a mismatch, in the trace or in memory."""
     import run_mutants as rm
     from mutants import MUTANTS
 
     refs = {}
     for r in results:
-        ref = ct.parse_file(WORK / f"seed_{r.seed}" / "test.spike.trace")
-        refs[r.seed] = ct.cut_spike(ref, MEM_BASE, r.tohost)
+        base = WORK / f"seed_{r.seed}" / "test"
+        ref = ct.cut_spike(ct.parse_file(f"{base}.spike.trace"), MEM_BASE, r.sym["tohost"])
+        mem = cosim.read_signature(Path(f"{base}.spike.mem"), (r.sym["_end"] - MEM_BASE) // 4, "Spike")
+        refs[r.seed] = ref, mem
 
     def run_one(m):
         work = WORK / "mutants" / m["id"]
@@ -282,16 +328,21 @@ def run_mutants(args, results):
             rm.apply_edits(work, m["edits"])
             cosim.build_tb(work / "tb.vvp", MEM_ADDR_BITS, work / "rtl")
             for r in results:
-                trace = work / "dut.trace"
-                cosim.run_dut(work / "tb.vvp", WORK / f"seed_{r.seed}" / "test", r.tohost,
-                              max_cycles(refs[r.seed]), trace=trace)
+                ref, ref_mem = refs[r.seed]
+                trace, dut_mem = work / "dut.trace", work / "dut.mem"
+                dut_mem.unlink(missing_ok=True)
+                cosim.run_dut(work / "tb.vvp", WORK / f"seed_{r.seed}" / "test", r.sym["tohost"],
+                              max_cycles(ref), *dump_memory(dut_mem, r.sym), trace=trace)
                 try:
                     dut = ct.parse_file(trace)
                 except ct.TraceError:
                     dut = []  # nothing retired
-                at = ct.first_mismatch(dut, refs[r.seed])
+                at = ct.first_mismatch(dut, ref)
                 if at is not None:
                     return m, f"seed {r.seed}, instruction {at}", True
+                diffs = compare_memory(dut_mem, ref_mem, r.sym)
+                if diffs:
+                    return m, f"seed {r.seed}, memory 0x{diffs[0][0]:08x}", True
         except (RunError, ValueError, OSError) as e:
             return m, f"ERROR: {e}", False
         return m, None, "random_misses" in m or m["expect"] == "survives"
@@ -351,18 +402,23 @@ def main():
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda seed: run_seed(args, seed), seeds))
 
-    print(f"{'seed':<12}{'insns':>7}" + "".join(f"{s:>10}" for s in SITUATIONS) + "  trace")
+    print(f"{'seed':<12}{'insns':>7}" + "".join(f"{s:>10}" for s in SITUATIONS) + "  trace     memory")
     for r in results:
         if r.error:
             print(f"{r.seed:<12}ERROR: {r.error}")
         else:
             print(f"{r.seed:<12}{r.insns:>7}" + "".join(f"{r.counts[s]:>10}" for s in SITUATIONS)
-                  + ("  match" if r.mismatch_at is None else "  MISMATCH"))
+                  + ("  match     " if r.mismatch_at is None else "  MISMATCH  ")
+                  + ("none (stopped early)" if r.mem_diffs is None else "MISMATCH" if r.mem_diffs else "match"))
 
     failed = [r for r in results if not r.ok]
     for r in [r for r in failed if r.detail][:SHOW]:
         print(f"\n--- seed {r.seed}")
-        ct.report(r.mismatch_at, *r.detail, ct.load_disassembly(WORK / f"seed_{r.seed}" / "test.lst"))
+        dis = ct.load_disassembly(WORK / f"seed_{r.seed}" / "test.lst")
+        if r.mismatch_at is not None:
+            ct.report(r.mismatch_at, *r.detail, dis)
+        if r.mem_diffs:
+            report_memory(r.mem_diffs, r.detail[1], dis)
 
     total = {s: sum(r.counts[s] for r in results if r.counts) for s in SITUATIONS}
     print(f"\n{len(results) - len(failed)}/{len(results)} programs match, {sum(r.insns for r in results)} instructions, "
