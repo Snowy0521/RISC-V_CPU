@@ -15,7 +15,7 @@ The seed decides the program, so a failing seed reproduces the failure.
 The generator is built once under build/random/ and rebuilt when its sources change. Generating a
 program takes 10 to 20 s, so the programs are kept and reused while the generator, its options and
 the seed stay the same. The simulations always run.
-user_extension/ adds a stream that riscv-dv does not have (branch_then_jump_stream.sv).
+user_extension/ adds streams that riscv-dv does not have: a jump or a store right behind a branch.
 
 A run fails if any program mismatches, does not halt or cannot be generated, and also if the
 programs did not contain the situations they are meant to create (see SITUATIONS): a regression
@@ -85,6 +85,7 @@ STREAMS = [
     ("riscv_jal_instr", 20),
     ("riscv_loop_instr", 10),                       # backward branches
     ("branch_then_jump_stream", 30),                # user_extension/
+    ("branch_then_store_stream", 30),               # user_extension/
 ]
 
 VERILATE_FLAGS = ["--cc", "--exe", "--main", "--timing", "--vpi", "--top-module", "riscv_instr_gen_tb_top",
@@ -92,7 +93,7 @@ VERILATE_FLAGS = ["--cc", "--exe", "--main", "--timing", "--vpi", "--top-module"
                   "-Wno-SYMRSVDWORD"]
 
 # Situations that the programs must contain, counted in the Spike trace
-SITUATIONS = ("load-use", "br+jal", "br+jalr")
+SITUATIONS = ("load-use", "br+jal", "br+jalr", "br+store")
 
 
 class Result(NamedTuple):
@@ -211,8 +212,8 @@ def reads(insn):
 
 
 def count_situations(ref, image):
-    """image: the program as a list of words. The jump behind a taken branch never retires, so it is
-    not in the trace and has to be read from there."""
+    """image: the program as a list of words. The jump or store behind a taken branch never retires, so
+    it is not in the trace and has to be read from there."""
     counts = dict.fromkeys(SITUATIONS, 0)
     for r, following in zip(ref, ref[1:]):
         opcode = r.insn & 0x7F
@@ -222,6 +223,7 @@ def count_situations(ref, image):
             behind = image[(r.pc + 4 - MEM_BASE) // 4] & 0x7F
             counts["br+jal"] += behind == 0x6F
             counts["br+jalr"] += behind == 0x67
+            counts["br+store"] += behind == 0x23
     return counts
 
 

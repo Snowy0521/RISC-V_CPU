@@ -17,7 +17,7 @@
 // If the jump wrongly wins, the instructions at branch_target are missing from the trace.
 // Both paths meet at jump_target, so the program is valid whichever way the branch goes.
 // For JALR, bit 0 of k + base is random: the hardware must clear it.
-class branch_then_jump_stream extends riscv_rand_instr_stream;
+class branch_then_jump_stream extends branch_stream_base;
 
   `uvm_object_utils(branch_then_jump_stream)
 
@@ -25,24 +25,14 @@ class branch_then_jump_stream extends riscv_rand_instr_stream;
     super.new(name);
   endfunction
 
-  function void add_random(int unsigned n);
-    riscv_instr instr;
-    repeat (n) begin
-      randomize_instr(instr);
-      instr_list.push_back(instr);
-    end
-  endfunction
-
   function void post_randomize();
-    riscv_instr_name_t always_taken[$] = {BEQ, BGE, BGEU};  // when rs1 == rs2
-    riscv_instr_name_t any_branch[$] = {BEQ, BNE, BLT, BGE, BLTU, BGEU};
     string branch_target = {label, "_branch_target"};
     string jump_target = {label, "_jump_target"};
     bit use_jalr = $urandom_range(0, 1);
     int k = $urandom_range(0, 2047) - 1024;
     int odd = $urandom_range(0, 1);
     riscv_pseudo_instr la;
-    riscv_instr branch, jump;
+    riscv_instr jump;
     int branch_target_idx;
 
     instr_list.delete();
@@ -61,16 +51,7 @@ class branch_then_jump_stream extends riscv_rand_instr_stream;
     end
     add_random($urandom_range(0, 2));
 
-    if ($urandom_range(0, 3) != 0) begin
-      branch = riscv_instr::get_rand_instr(.include_instr(always_taken));
-      `DV_CHECK_RANDOMIZE_WITH_FATAL(branch, rs1 == rs2;)
-    end else begin
-      branch = riscv_instr::get_rand_instr(.include_instr(any_branch));
-      `DV_CHECK_RANDOMIZE_FATAL(branch)
-    end
-    branch.imm_str = branch_target;
-    branch.branch_assigned = 1'b1;  // keep this target, riscv-dv would pick a random one
-    instr_list.push_back(branch);
+    add_branch(branch_target, .always_taken($urandom_range(0, 3) != 0));
 
     if (use_jalr) begin
       jump = riscv_instr::get_instr(JALR);
@@ -91,18 +72,9 @@ class branch_then_jump_stream extends riscv_rand_instr_stream;
     add_random($urandom_range(1, 4));
     add_random(1);
 
-    // atomic: riscv-dv must not insert anything between these instructions
-    foreach (instr_list[i]) begin
-      instr_list[i].atomic = 1'b1;
-      instr_list[i].has_label = 1'b0;
-    end
-    instr_list[0].label = label;
-    instr_list[0].has_label = 1'b1;
-    instr_list[branch_target_idx].label = branch_target;
-    instr_list[branch_target_idx].has_label = 1'b1;
-    instr_list[$].label = jump_target;
-    instr_list[$].has_label = 1'b1;
-    branch.comment = $sformatf("start %0s", get_name());
+    make_atomic();
+    set_label(branch_target_idx, branch_target);
+    set_label(instr_list.size() - 1, jump_target);
   endfunction
 
 endclass

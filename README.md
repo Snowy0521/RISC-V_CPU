@@ -14,19 +14,19 @@ A 5-stage pipelined RV32I core in Verilog, written from scratch, and its verific
 |---|---|
 | Directed tests, full core | 76 of 76 checks pass |
 | [riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test), RV32I | 61 of 61 tests match Spike |
-| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 161,000 instructions |
+| Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 165,000 instructions |
 
-**Mutation testing** measures how good the tests are: 38 bugs are injected into the RTL, one at a time.
+**Mutation testing** measures how good the tests are: 39 bugs are injected into the RTL, one at a time.
 
 | Tests | Injected bugs caught |
 |---|---|
-| Directed | 37 of 38 |
-| riscv-arch-test | 32 of 38 |
-| Random programs | 36 of 38 |
+| Directed | 38 of 39 |
+| riscv-arch-test | 32 of 39 |
+| Random programs | 37 of 39 |
 
 The one bug that no test catches does not change the behavior of the core (equivalent mutant). riscv-arch-test misses pipeline hazards such as a missing load-use stall; the directed and random tests cover them.
 
-riscv-dv never placed a jump directly behind a taken branch, where both compete for the PC. I added an [instruction stream](dv/random/user_extension/branch_then_jump_stream.sv) for this case.
+riscv-dv never placed a jump or a store directly behind a taken branch. The [jump](dv/random/user_extension/branch_then_jump_stream.sv) competes with the branch for the PC; the [store](dv/random/user_extension/branch_then_store_stream.sv) must be flushed before it writes memory. I added an instruction stream for each case.
 
 ## Run
 

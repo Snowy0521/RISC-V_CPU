@@ -351,4 +351,20 @@ MUTANTS = [
                      "3'b101:  load_data = {{16{load_shifted[15]}}, load_shifted[15:0]};")],
         expect="killed", killer="[FAIL] mem[0xc8] lhu sign 1",
     ),
+    dict(
+        id="m39_wrong_path_store",
+        desc="taken branch only clears valid in EX/MEM, and the memory write ignores valid: a wrong-path "
+             "store writes memory without retiring, so the trace stays right",
+        edits=[(CPU,
+                "        end else if (branch_condition_met) begin\n"
+                "            // Taken branch in MEM: the instruction in EX is on the wrong path, insert a bubble\n"
+                "            ex_mem_valid <= 1'b0;\n"
+                "            ex_mem_branch <= 1'b0;\n"
+                "            ex_mem_mem_read_enable <= 1'b0;\n"
+                "            ex_mem_mem_write_enable <= 1'b0;\n"
+                "            ex_mem_reg_write_enable <= 1'b0;\n", ""),
+               (CPU, "ex_mem_valid <= id_ex_valid;", "ex_mem_valid <= id_ex_valid && !branch_condition_met;"),
+               (CPU, ".mem_write(ex_mem_valid && ex_mem_mem_write_enable)", ".mem_write(ex_mem_mem_write_enable)")],
+        expect="killed", killer="[FAIL] mem[0x64] blt taken", kind="pipeline",
+    ),
 ]
