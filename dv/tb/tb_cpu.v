@@ -533,6 +533,25 @@ module tb_cpu;
         emit(ADDI(29, 29, 16));       // wrong path
         emit(SW(29, 'hD4, 0));        // branch target: mem[0xD4] = 5
 
+        // Test 26: both operands forwarded at once, the four cases of cg_forward in dv/cov/cpu_cov.sv.
+        // SUB, because ADD hides swapped operands. The last case reads one register twice (there is only one
+        // instruction in MEM/WB), and there SUB would give 0 for any value.
+        emit(ADDI(29, 0, 3));
+        emit(ADD(29, 29, 29));        // rs1 and rs2 from EX/MEM
+        emit(SW(29, 'hD8, 0));        // mem[0xD8] = 3 + 3 = 6
+        emit(ADDI(29, 0, 3));
+        emit(ADDI(11, 0, 10));
+        emit(SUB(29, 11, 29));        // rs1 from EX/MEM, rs2 from MEM/WB
+        emit(SW(29, 'hDC, 0));        // mem[0xDC] = 10 - 3 = 7
+        emit(ADDI(29, 0, 4));
+        emit(ADDI(11, 0, 12));
+        emit(SUB(29, 29, 11));        // rs1 from MEM/WB, rs2 from EX/MEM
+        emit(SW(29, 'hE0, 0));        // mem[0xE0] = 4 - 12 = -8
+        emit(ADDI(29, 0, 8));
+        emit(NOP());
+        emit(ADD(29, 29, 29));        // rs1 and rs2 from MEM/WB
+        emit(SW(29, 'hE4, 0));        // mem[0xE4] = 8 + 8 = 16
+
         // Halt: jump to self
         halt_pc = n_inst * 4;
         emit(JAL(0, 0));
@@ -657,6 +676,11 @@ module tb_cpu;
         check_mem(32'hD0, 32'hDEAD_BEEF, "wrong-path store, second");
         // Test 25
         check_mem(32'hD4, 32'h5, "load-use behind taken branch");
+        // Test 26
+        check_mem(32'hD8, 32'd6, "forward EX/MEM + EX/MEM");
+        check_mem(32'hDC, 32'd7, "forward EX/MEM - MEM/WB");
+        check_mem(32'hE0, -32'd8, "forward MEM/WB - EX/MEM");
+        check_mem(32'hE4, 32'd16, "forward MEM/WB + MEM/WB");
     endtask
 
     // ==================================== Main ====================================

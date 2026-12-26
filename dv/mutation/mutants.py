@@ -475,4 +475,10 @@ MUTANTS = [
         expect="killed", killer="[FAIL] x16 jal return address", kind="pipeline",
         sva="a_jump_flushes",
     ),
+    dict(
+        id="m51_one_forward_only",
+        desc="rs2 is not forwarded in a cycle in which rs1 is, so an instruction gets at most one new operand",
+        edits=[(CPU, "case (forward_b)", "case (forward_a != 2'b00 ? 2'b00 : forward_b)")],
+        expect="killed", killer="[FAIL] mem[0xd8] forward EX/MEM + EX/MEM", kind="pipeline",
+    ),
 ]
