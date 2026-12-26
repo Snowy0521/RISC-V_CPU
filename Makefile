@@ -47,7 +47,7 @@ WAVE = $(BUILD_DIR)/sim.vcd
 # Extra vvp plusargs, e.g. `make test-cpu PLUSARGS="+events +trace +vcd"`
 PLUSARGS ?=
 
-.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare arch-test arch-mutants random random-mutants sva sva-mutants check sim wave view-asm clean help
+.PHONY: all test test-alu test-regfile test-memory test-cpu mutate run-fw spike compare arch-test arch-mutants random random-mutants sva sva-mutants cov check sim wave view-asm clean help
 
 all: test run-fw sim
 
@@ -149,22 +149,29 @@ random-mutants:
 
 # The directed tests, riscv-arch-test and the random programs again, on Verilator with the assertions in
 # dv/sva/ (Icarus has no concurrent assertions). A failing assertion stops the run and fails the target.
+# Also collects the functional coverage of dv/cov/ in build/cov/, see `make cov`.
 sva:
-	@mkdir -p $(BUILD_DIR)
-	verilator --binary --timing --assert -Wno-fatal -Wno-TIMESCALEMOD -j 0 --top-module tb_cpu \
-		-Mdir $(BUILD_DIR)/tb_cpu.sva.obj -o $(abspath $(BUILD_DIR))/tb_cpu.sva $(RTL) $(TB_DIR)/tb_cpu.v dv/sva/cpu_sva.sv
-	cd $(BUILD_DIR) && ./tb_cpu.sva
+	@mkdir -p $(BUILD_DIR)/cov
+	verilator --binary --timing --assert --coverage-user -Wno-fatal -Wno-TIMESCALEMOD -j 0 --top-module tb_cpu \
+		-Mdir $(BUILD_DIR)/tb_cpu.sva.obj -o $(abspath $(BUILD_DIR))/tb_cpu.sva $(RTL) $(TB_DIR)/tb_cpu.v \
+		dv/sva/cpu_sva.sv dv/cov/cpu_cov.sv
+	cd $(BUILD_DIR) && ./tb_cpu.sva +verilator+coverage+file+cov/tb_cpu.dat
 	python3 dv/arch_test/run_arch_test.py --suite $(ARCH_TEST) --spike $(SPIKE) --prefix $(RISCV_PREFIX) --sva
 	$(RUN_RANDOM)
+
+# Functional coverage: how often did each suite create the situations in dv/cov/cpu_cov.sv?
+# Fails if one of them never happened.
+cov: sva
+	python3 dv/cov/report.py
 
 # Do the assertions catch the mutants they were written for?
 sva-mutants:
 	$(RUN_RANDOM) --mutants
 
 # Everything, before a commit. Needs Spike, the arch-test checkout and the riscv-dv tools.
-# sva is not a prerequisite because it writes to the same directories as arch-test and random.
+# cov (which runs sva) is not a prerequisite because it writes to the same directories as arch-test and random.
 check: all mutate compare arch-test random
-	$(MAKE) sva
+	$(MAKE) cov
 	@echo "make check: all passed"
 
 # ------------------------------------------------------- Firmware on Verilator
@@ -188,7 +195,7 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 help:
-	@echo "make check          run before every commit: all + mutate + compare + arch-test + random + sva"
+	@echo "make check          run before every commit: all + mutate + compare + arch-test + random + cov"
 	@echo "make test           all directed testbenches (Icarus)"
 	@echo "make test-cpu       full-core testbench; PLUSARGS=\"+events +trace +vcd\" for hazard log / trace / waveform"
 	@echo "make test-alu | test-regfile | test-memory"
@@ -201,6 +208,7 @@ help:
 	@echo "make random         random riscv-dv programs on the core and on Spike, compare trace and final memory; NEW=20 for new seeds, SEEDS=\"3 17\" to rerun"
 	@echo "make random-mutants the same programs on every mutant: which bugs does the random regression find?"
 	@echo "make sva            directed, arch and random tests on Verilator with the assertions in dv/sva/"
+	@echo "make cov            make sva, then the functional coverage in dv/cov/: which situations did the tests create?"
 	@echo "make sva-mutants    do the assertions catch the mutants they were written for?"
 	@echo "make sim            build firmware (sw/) and run it on the Verilator model -> $(WAVE) (waveform only, no PASS/FAIL)"
 	@echo "make wave           open $(WAVE) in GTKWave"

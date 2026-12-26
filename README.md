@@ -16,13 +16,13 @@ A 5-stage pipelined RV32I core in Verilog, written from scratch, and its verific
 | [riscv-arch-test](https://github.com/riscv-non-isa/riscv-arch-test), RV32I | 61 of 61 tests match Spike |
 | Random programs ([riscv-dv](https://github.com/chipsalliance/riscv-dv), UVM) | 64 of 64 programs match Spike (trace and final memory), about 175,000 instructions |
 
-**Mutation testing** measures how good the tests are: 43 bugs are injected into the RTL, one at a time.
+**Mutation testing** measures how good the tests are: 50 bugs are injected into the RTL, one at a time.
 
 | Tests | Injected bugs caught |
 |---|---|
-| Directed (`make mutate`) | 42 of 43 |
-| riscv-arch-test (`make arch-mutants`) | 32 of 43 |
-| Random programs (`make random-mutants`) | 41 of 43 |
+| Directed (`make mutate`) | 49 of 50 |
+| riscv-arch-test (`make arch-mutants`) | 37 of 50 |
+| Random programs (`make random-mutants`) | 48 of 50 |
 
 The one bug that no test catches does not change the behavior of the core (equivalent mutant). riscv-arch-test misses pipeline hazards such as a missing load-use stall; the directed and random tests cover them.
 
@@ -39,6 +39,7 @@ make compare       # C firmware on the core and on Spike
 make arch-test     # riscv-arch-test on the core and on Spike
 make random        # random programs on the core and on Spike; NEW=20 for 20 new seeds
 make sva           # the same tests on Verilator, with SystemVerilog assertions
+make cov           # make sva, then functional coverage: which pipeline situations did the tests create?
 make check         # everything, before a commit
 ```
 
@@ -49,7 +50,7 @@ make check         # everything, before a commit
 | Path | Contents |
 |---|---|
 | [`rtl/`](rtl/) | The core |
-| [`dv/`](dv/) | Verification: testbenches, Spike comparison, riscv-arch-test, random and mutation testing |
+| [`dv/`](dv/) | Verification: testbenches, Spike comparison, riscv-arch-test, random and mutation testing, assertions, functional coverage |
 | [`sw/`](sw/) | Firmware |
 | [`docs/`](docs/) | Setup, schematics, reference |
 
@@ -60,8 +61,8 @@ make check         # everything, before a commit
 
 ## Next
 
-- Functional coverage
-- More [assertions](dv/sva/cpu_sva.sv) for the pipeline control logic; so far one, on stores
+- More [functional coverage](dv/cov/cpu_cov.sv); so far stalls, jumps and taken branches in the same cycle
+- More [assertions](dv/sva/cpu_sva.sv) for the pipeline control logic; so far on stores, the load-use stall, taken branches, jumps and x0
 
 ## License
 

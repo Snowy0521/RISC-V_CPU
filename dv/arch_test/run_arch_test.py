@@ -173,7 +173,7 @@ def main():
     ap.add_argument("--prefix", default="riscv32-unknown-elf", help="toolchain prefix")
     ap.add_argument("--mutants", action="store_true", help="also run the mutants on these tests")
     ap.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1))
-    ap.add_argument("--sva", action="store_true", help="simulate with Verilator and the assertions in dv/sva")
+    ap.add_argument("--sva", action="store_true", help="simulate with Verilator, the assertions in dv/sva and the coverage in dv/cov")
     args = ap.parse_args()
     args.sim = WORK / ("tb_firmware.sva" if args.sva else "tb_firmware.vvp")
     if args.mutants and args.tests:
@@ -221,6 +221,8 @@ def main():
         if args.mutants:
             print("mutants not run: the unmutated design must match first")
         return 1
+    if args.sva:
+        cosim.merge_coverage("arch_test", [WORK / r.test for r in results])
     return 0 if not args.mutants or run_mutants(args, results) else 1
 
 

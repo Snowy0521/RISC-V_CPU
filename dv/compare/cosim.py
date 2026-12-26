@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RTL = ("cpu.v", "alu.v", "register_file.v", "memory.v")
 TB = ROOT / "dv" / "tb" / "tb_firmware.v"
 SVA = ROOT / "dv" / "sva" / "cpu_sva.sv"
+COV = ROOT / "dv" / "cov" / "cpu_cov.sv"
 MEM_BASE = 0x80000000  # must match tb_firmware.v and the linker scripts
 TIMEOUT_S = 120        # wall clock per command, in case a simulator hangs
 
@@ -19,7 +20,7 @@ class RunError(Exception):
 
 
 class AssertionFired(RunError):
-    """An assertion in dv/sva failed, which also stops the simulation."""
+    """An assertion in dv/sva failed or an illegal bin in dv/cov was hit, which also stops the simulation."""
 
 
 def run(cmd, log=None, timeout=TIMEOUT_S, **kwargs):
@@ -43,12 +44,12 @@ def must(cmd, **kwargs):
 
 
 def build_tb(sim, mem_addr_bits, rtl_dir=ROOT / "rtl"):
-    """sim: <name>.vvp is built with Icarus, <name>.sva with Verilator and the assertions."""
+    """sim: <name>.vvp is built with Icarus, <name>.sva with Verilator, the assertions and the coverage."""
     sources = [*[rtl_dir / f for f in RTL], TB]
     if sim.suffix == ".sva":
-        must(["verilator", "--binary", "--timing", "--assert", "-Wno-fatal", "-Wno-TIMESCALEMOD", "-j", "2",
+        must(["verilator", "--binary", "--timing", "--assert", "--coverage-user", "-Wno-fatal", "-Wno-TIMESCALEMOD", "-j", "2",
               "--top-module", "tb_firmware", f"-GMEM_ADDR_BITS={mem_addr_bits}",
-              "-Mdir", f"{sim}.obj", "-o", sim, *sources, SVA])
+              "-Mdir", f"{sim}.obj", "-o", sim, *sources, SVA, COV])
     else:
         must(["iverilog", "-g2012", f"-Ptb_firmware.MEM_ADDR_BITS={mem_addr_bits}", "-o", sim, *sources])
 
@@ -86,11 +87,21 @@ def max_cycles(insns):
 
 def run_dut(sim, base, tohost, max_cycles, *plusargs, trace=None):
     """The trace goes to <base>.dut.trace, or to `trace`. Raises AssertionFired if an assertion fails."""
+    trace = trace or Path(f"{base}.dut.trace")
+    if sim.suffix == ".sva":
+        plusargs += (f"+verilator+coverage+file+{trace.with_suffix('.cov')}",)
     _, out = run([*(["vvp"] if sim.suffix == ".vvp" else []), sim, f"+firmware={base}.img", f"+tohost={tohost:x}",
-                  f"+max_cycles={max_cycles}", "+trace", *plusargs], trace or Path(f"{base}.dut.trace"))
+                  f"+max_cycles={max_cycles}", "+trace", *plusargs], trace)
     fired = re.search(r"Assertion failed in \S*\.(\w+): (.*)", out)
     if fired:
         raise AssertionFired(f"assertion {fired[1]}: {fired[2]}")
+
+
+def merge_coverage(suite, bases):
+    """Add up the coverage of the programs of a suite in build/cov/<suite>.dat, for dv/cov/report.py."""
+    out = ROOT / "build" / "cov" / f"{suite}.dat"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    must(["verilator_coverage", "--write", out, *(f"{base}.dut.cov" for base in bases)])
 
 
 def run_spike(spike, base, mem_addr_bits, max_insns, *options):

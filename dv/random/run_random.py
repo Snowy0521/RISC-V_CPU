@@ -376,7 +376,7 @@ def main():
     ap.add_argument("--spike", default="spike")
     ap.add_argument("--prefix", default="riscv32-unknown-elf", help="toolchain prefix")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
-    ap.add_argument("--sva", action="store_true", help="simulate with Verilator and the assertions in dv/sva")
+    ap.add_argument("--sva", action="store_true", help="simulate with Verilator, the assertions in dv/sva and the coverage in dv/cov")
     args = ap.parse_args()
     args.sim = WORK / ("tb_firmware.sva" if args.sva else "tb_firmware.vvp")
     if args.seeds and args.new:
@@ -424,6 +424,9 @@ def main():
     if missing:
         ok = False
         print(f"the programs contain no {', '.join(missing)}: the regression does not test what it should")
+
+    if args.sva and ok:
+        cosim.merge_coverage("random", [WORK / f"seed_{r.seed}" / "test" for r in results])
 
     if args.mutants:
         if ok:
