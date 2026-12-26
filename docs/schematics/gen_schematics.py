@@ -142,7 +142,7 @@ def register_file():
     s = Svg(800, 420, "register_file (rtl/register_file.v)",
             "32 x 32-bit register file, 2 combinational read ports, 1 synchronous write port, "
             "same-cycle write-through")
-    s.box(300, 70, 150, 250, ["registers[0:31]", "32 x 32-bit", "", "initial: all 0,", "x2 (sp) = 0x8000"],
+    s.box(300, 70, 150, 250, ["registers[0:31]", "32 x 32-bit", "", "initial: all 0"],
           kind="seq")
     s.wire([(20, 100), (300, 100)], "raddr1[4:0]")
     s.wire([(20, 140), (300, 140)], "raddr2[4:0]")

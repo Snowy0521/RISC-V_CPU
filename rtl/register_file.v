@@ -37,6 +37,5 @@ module register_file(
         for (i = 0; i < 32; i = i + 1) begin
             registers[i] = 32'b0; // set all registers to zero
         end
-        registers[2] = 32'h8000; // stack pointer x2(sp) initialized to 0x8000
     end
 endmodule
